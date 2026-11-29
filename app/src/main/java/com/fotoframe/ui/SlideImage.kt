@@ -111,8 +111,16 @@ fun SlideImage(
     onLoadSuccess: () -> Unit = {},
     /** Насыщенность размытого фона, 0..1.5. */
     backdropSaturation: Float = 0.55f,
+    /** 1.3: рама и паспарту — кадр «на стене» (FramedPhoto); NONE и без паспарту — как раньше. */
+    frame: com.fotoframe.data.prefs.FrameStyle = com.fotoframe.data.prefs.FrameStyle.NONE,
+    mat: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    // 1.3: одиночный кадр в раме (пока его не увеличили вручную — тогда как обычно, во весь экран)
+    if (!slide.isPair && (frame != com.fotoframe.data.prefs.FrameStyle.NONE || mat) && zoom <= 1.001f) {
+        FramedPhoto(slide.photo, slide.displayUrl, frame, mat, onLoadError, onLoadSuccess, modifier)
+        return
+    }
     // Плавно: скачок масштаба на большом экране режет глаз.
     val zoomAnim by animateFloatAsState(zoom, tween(250), label = "zoom")
     val panXAnim by animateFloatAsState(panX, tween(200), label = "panX")

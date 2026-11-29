@@ -150,4 +150,36 @@ object ImageSignals {
     private const val EDGE_WEIGHT = 1f
     private const val SAT_WEIGHT = 0.35f
     private const val FLATNESS_RATIO = 1.8f
+
+    /**
+     * 1.3: качество кадра — для отсева заведомо неудачных снимков, как это делает Google Фото: смазанный (мало
+     * резких перепадов яркости — дисперсия лапласиана), слишком тёмный (даже светлые места тёмные) и пересвеченный
+     * (почти всё белое). Пороги осторожные: лучше пропустить неудачный кадр, чем спрятать удачный (портрет с
+     * размытым фоном резок на лице и проходит). Битмап — уменьшенный (по длинной стороне до ~512).
+     * Возвращает 1 — годится, 2 — смазан, 3 — тёмный, 4 — пересвечен.
+     */
+    fun quality(bitmap: Bitmap): Int {
+        val scale = 512f / max(bitmap.width, bitmap.height)
+        val w = max(16, (bitmap.width * min(1f, scale)).toInt()); val h = max(16, (bitmap.height * min(1f, scale)).toInt())
+        val g = gridOf(bitmap, w, h)
+        val l = g.luma
+        val sorted = l.copyOf().also { it.sort() }
+        val p95 = sorted[(sorted.size * 0.95f).toInt().coerceAtMost(sorted.size - 1)]
+        if (p95 < 0.22f) return 3
+        val white = l.count { it > 0.96f }.toFloat() / l.size
+        if (white > 0.6f) return 4
+        var sum = 0.0; var sq = 0.0; var n = 0
+        for (y in 1 until h - 1) for (x in 1 until w - 1) {
+            val c = l[y * w + x]
+            val v = (4 * c - l[y * w + x - 1] - l[y * w + x + 1] - l[(y - 1) * w + x] - l[(y + 1) * w + x]) * 255.0
+            sum += v; sq += v * v; n++
+        }
+        if (n == 0) return 1
+        val mean = sum / n
+        val variance = sq / n - mean * mean
+        return if (variance < BLUR_VARIANCE) 2 else 1
+    }
+
+    /** Ниже — смазан (на снимке 512 точек по длинной стороне; резкие снимки — от сотен). */
+    const val BLUR_VARIANCE = 22.0
 }

@@ -92,6 +92,34 @@ interface PhotoDao {
     )
     suspend fun freshAt(since: Long, offset: Int): Photo?
 
+    /**
+     * 1.3: «В этот день» — снимки с точной датой съёмки в прошлые годы, у которых день и месяц (по местному времени)
+     * входят в [days] («11-29», «11-30»…). Ещё не показанные в этом круге и не на паузе повтора.
+     */
+    @Query(
+        """
+        SELECT COUNT(*) FROM photos
+        WHERE enabled = 1 AND hidden = 0 AND shownInCycle = 0 AND takenAtExact = 1 AND takenAt > 0
+          AND (:cooldownBefore = 0 OR lastShownAt < :cooldownBefore)
+          AND CAST(strftime('%Y', takenAt / 1000, 'unixepoch', 'localtime') AS INTEGER) < :year
+          AND strftime('%m-%d', takenAt / 1000, 'unixepoch', 'localtime') IN (:days)
+        """
+    )
+    suspend fun countMemories(days: List<String>, year: Int, cooldownBefore: Long): Int
+
+    @Query(
+        """
+        SELECT * FROM photos
+        WHERE enabled = 1 AND hidden = 0 AND shownInCycle = 0 AND takenAtExact = 1 AND takenAt > 0
+          AND (:cooldownBefore = 0 OR lastShownAt < :cooldownBefore)
+          AND CAST(strftime('%Y', takenAt / 1000, 'unixepoch', 'localtime') AS INTEGER) < :year
+          AND strftime('%m-%d', takenAt / 1000, 'unixepoch', 'localtime') IN (:days)
+        ORDER BY takenAt DESC
+        LIMIT 1 OFFSET :offset
+        """
+    )
+    suspend fun memoryAt(days: List<String>, year: Int, cooldownBefore: Long, offset: Int): Photo?
+
     @Query("UPDATE photos SET shownInCycle = 1, timesShown = timesShown + 1, lastShownAt = :now WHERE id = :id")
     suspend fun markShown(id: Long, now: Long)
 
@@ -246,6 +274,9 @@ interface PhotoDao {
     suspend fun skipInCycle(ids: List<Long>)
 
     // ---------- Скрытые пользователем ----------
+
+    @Query("UPDATE photos SET quality = :q WHERE id = :id")
+    suspend fun setQuality(id: Long, q: Int)
 
     @Query("UPDATE photos SET hidden = :hidden WHERE id = :id")
     suspend fun setHidden(id: Long, hidden: Boolean)

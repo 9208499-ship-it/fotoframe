@@ -625,7 +625,66 @@ fun SettingsScreen(
                         onNext = { onEdit { setTextScale(((settings.textScale * 10).roundToInt() + 1) / 10f) } }
                     )
 
+                    SectionTitle("В этот день")
+                    StepperRow(
+                        title = "Снимки этого дня прошлых лет",
+                        caption = if (settings.memoriesShare == 0) "Выключено"
+                        else "Примерно каждый ${maxOf(1, 100 / settings.memoriesShare)}-й кадр — снятый в этот же день " +
+                            "в прошлые годы, с подписью «3 года назад» у даты",
+                        value = if (settings.memoriesShare == 0) "выкл" else "${settings.memoriesShare}%",
+                        onPrev = { onEdit { setMemoriesShare(settings.memoriesShare - 5) } },
+                        onNext = { onEdit { setMemoriesShare(settings.memoriesShare + 5) } }
+                    )
+                    if (settings.memoriesShare > 0) {
+                        StepperRow(
+                            title = "«Этот день» — плюс-минус",
+                            value = "${settings.memoriesWindowDays} дн.",
+                            onPrev = { onEdit { setMemoriesWindowDays(settings.memoriesWindowDays - 1) } },
+                            onNext = { onEdit { setMemoriesWindowDays(settings.memoriesWindowDays + 1) } }
+                        )
+                    }
+
+                    SectionTitle("Рама и паспарту")
+                    ChoiceRow("Рама для своих снимков", com.fotoframe.data.prefs.FrameStyle.entries.toList(),
+                        settings.framePhotos, ::frameLabel) { v -> onEdit { setFramePhotos(v) } }
+                    SwitchRow("Паспарту для своих снимков", "Светлое поле со скосом вокруг снимка, как у оформленной фотографии",
+                        settings.matPhotos) { v -> onEdit { setMatPhotos(v) } }
+                    ChoiceRow("Рама для картин музеев", com.fotoframe.data.prefs.FrameStyle.entries.toList(),
+                        settings.frameArt, ::frameLabel) { v -> onEdit { setFrameArt(v) } }
+                    SwitchRow("Паспарту для картин", null, settings.matArt) { v -> onEdit { setMatArt(v) } }
+
+                    SectionTitle("Качество")
+                    SwitchRow(
+                        "Не показывать неудачные кадры",
+                        "Смазанные, слишком тёмные и пересвеченные пропускаются. Пороги осторожные: портрет с размытым " +
+                            "фоном остаётся",
+                        settings.skipPoor
+                    ) { v -> onEdit { setSkipPoor(v) } }
+
+                    SectionTitle("Ночь")
+                    SwitchRow(
+                        "Расписание экрана",
+                        if (settings.screenSleep) "С %02d:00 до %02d:00 рамка спит: показ стоит, NAS и Диск не трогаются".format(
+                            settings.sleepFrom, settings.sleepTo)
+                        else "Ночью — тёмный экран, показ и загрузки стоят, утром продолжается сам",
+                        settings.screenSleep
+                    ) { v -> onEdit { setScreenSleep(v) } }
+                    if (settings.screenSleep) {
+                        StepperRow(title = "Засыпает", value = "%02d:00".format(settings.sleepFrom),
+                            onPrev = { onEdit { setSleepFrom(settings.sleepFrom - 1) } },
+                            onNext = { onEdit { setSleepFrom(settings.sleepFrom + 1) } })
+                        StepperRow(title = "Просыпается", value = "%02d:00".format(settings.sleepTo),
+                            onPrev = { onEdit { setSleepTo(settings.sleepTo - 1) } },
+                            onNext = { onEdit { setSleepTo(settings.sleepTo + 1) } })
+                        SwitchRow("Ночью тусклые часы", "Выключено — совсем чёрный экран", settings.sleepClock) { v -> onEdit { setSleepClock(v) } }
+                    }
+
                     SectionTitle("Экран")
+                    SwitchRow(
+                        "Защита от выгорания",
+                        "Часы, погода и подписи раз в 3 минуты чуть сдвигаются — для OLED-экранов",
+                        settings.burnInShift
+                    ) { v -> onEdit { setBurnInShift(v) } }
 
                     SwitchRow(
                         "Не гасить экран",
@@ -634,6 +693,13 @@ fun SettingsScreen(
                     )
                     AutostartCard(settings.autostart) { v -> onEdit { setAutostart(v) } }
                     PinCard(settings.settingsPin) { pin -> onEdit { setSettingsPin(pin) } }
+                    SwitchRow(
+                        "Блокировка (планшет на подоконнике)",
+                        if (settings.settingsPin.isBlank()) "Сначала задайте ПИН-код выше"
+                        else "Приложение закрепляется на экране: «Домой» и «Недавние» не работают, выход и настройки — " +
+                            "только по ПИН-коду. В Android должно быть включено «Закрепление приложений»",
+                        settings.kioskLock
+                    ) { v -> onEdit { setKioskLock(v) } }
 
                     SectionTitle("Устройство и флешка")
 
@@ -1078,6 +1144,46 @@ private fun WeatherCard(
                     onPrev = { onEdit { setWeatherScale(((settings.weatherScale * 10).roundToInt() - 1) / 10f) } },
                     onNext = { onEdit { setWeatherScale(((settings.weatherScale * 10).roundToInt() + 1) / 10f) } }
                 )
+                // 1.3: как показывать погоду
+                ChoiceRow(
+                    "Где погода",
+                    com.fotoframe.data.prefs.WeatherCorner.entries.toList(),
+                    settings.weatherCorner,
+                    { when (it) {
+                        com.fotoframe.data.prefs.WeatherCorner.WITH_CLOCK -> "Вместе с часами"
+                        com.fotoframe.data.prefs.WeatherCorner.TOP_LEFT -> "Вверху слева"
+                        com.fotoframe.data.prefs.WeatherCorner.TOP_RIGHT -> "Вверху справа"
+                        com.fotoframe.data.prefs.WeatherCorner.BOTTOM_RIGHT -> "Внизу справа"
+                    } }
+                ) { v -> onEdit { setWeatherCorner(v) } }
+                StepperRow(
+                    title = "Погода видна",
+                    caption = if (settings.weatherShowSec == 0) "Всё время"
+                    else "${settings.weatherShowSec} с раз в ${settings.weatherEveryMin} мин, появляется и гаснет плавно",
+                    value = if (settings.weatherShowSec == 0) "всегда" else "${settings.weatherShowSec} с",
+                    onPrev = { onEdit { setWeatherShowSec(WEATHER_SHOW_STEPS.lastOrNull { it < settings.weatherShowSec } ?: 0) } },
+                    onNext = { onEdit { setWeatherShowSec(WEATHER_SHOW_STEPS.firstOrNull { it > settings.weatherShowSec } ?: WEATHER_SHOW_STEPS.last()) } }
+                )
+                if (settings.weatherShowSec > 0) {
+                    StepperRow(
+                        title = "Как часто появляется",
+                        value = "раз в ${settings.weatherEveryMin} мин",
+                        onPrev = { onEdit { setWeatherEveryMin(settings.weatherEveryMin - 1) } },
+                        onNext = { onEdit { setWeatherEveryMin(settings.weatherEveryMin + 1) } }
+                    )
+                }
+                SwitchRow(
+                    "Описание погоды словами",
+                    "«переменная облачность»; выключено — только значок и температура",
+                    settings.weatherCondition
+                ) { v -> onEdit { setWeatherCondition(v) } }
+                if (settings.showForecast) {
+                    SwitchRow(
+                        "Погода и прогноз одной строкой",
+                        "Меньше места на экране: «☁ +5°    сб ☀ +9°/+3°  вс 🌧 +7°/+2°»",
+                        settings.weatherOneLine
+                    ) { v -> onEdit { setWeatherOneLine(v) } }
+                }
                 SwitchRow(
                     "Город в строке погоды",
                     "«☁ +12°, пасмурно · Санкт-Петербург». Удобно при настройке — сразу видно, " +
@@ -1768,3 +1874,16 @@ private fun fitLabel(mode: FitMode): String = when (mode) {
     FitMode.FILL -> "Во весь экран"
     FitMode.KEN_BURNS -> "Во весь экран с наездом"
 }
+
+/** 1.3: подписи рам. */
+private fun frameLabel(f: com.fotoframe.data.prefs.FrameStyle): String = when (f) {
+    com.fotoframe.data.prefs.FrameStyle.NONE -> "Без рамы"
+    com.fotoframe.data.prefs.FrameStyle.GOLD -> "Золотой багет"
+    com.fotoframe.data.prefs.FrameStyle.DARK_WOOD -> "Тёмное дерево"
+    com.fotoframe.data.prefs.FrameStyle.LIGHT_WOOD -> "Светлое дерево"
+    com.fotoframe.data.prefs.FrameStyle.BLACK -> "Узкая чёрная"
+    com.fotoframe.data.prefs.FrameStyle.WHITE -> "Узкая белая"
+}
+
+/** 1.3: сколько секунд видна погода. */
+private val WEATHER_SHOW_STEPS = listOf(0, 10, 15, 20, 30, 45, 60)

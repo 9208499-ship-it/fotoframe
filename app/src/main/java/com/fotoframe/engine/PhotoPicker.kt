@@ -55,12 +55,27 @@ class PhotoPicker(private val dao: PhotoDao) {
             if (dao.countAvailable(cutoff) > 0) cutoff else 0L
         } else 0L
 
+        // 1.3: «В этот день» — доля кадров из снимков, сделанных в этот же день в прошлые годы
+        // (кроме строгих порядков «от новых» и «от старых»: там случайность не к месту)
+        if (settings.memoriesShare > 0 && (settings.order == PhotoOrder.RANDOM || settings.order == PhotoOrder.RANDOM_RECENT_FIRST) &&
+            Random.nextInt(100) < settings.memoriesShare) {
+            pickMemory(settings.memoriesWindowDays, cooldown)?.let { return it }
+        }
+
         return when (settings.order) {
             PhotoOrder.NEWEST_FIRST -> pickStrictlyNewest(cooldown)
             PhotoOrder.OLDEST_FIRST -> dao.oldestUnshown(cooldown) ?: dao.oldestUnshown(0)
             PhotoOrder.RANDOM -> pickWeighted(bias = 1.0, cooldown = cooldown)
             PhotoOrder.RANDOM_RECENT_FIRST -> pickWithFreshBoost(settings, cooldown)
         }
+    }
+
+    /** 1.3: случайный снимок «в этот день» прошлых лет (±[window] дней); null — таких нет. */
+    private suspend fun pickMemory(window: Int, cooldown: Long): Photo? {
+        val (days, year) = memoryDays(window)
+        val n = dao.countMemories(days, year, cooldown)
+        if (n == 0) return null
+        return dao.memoryAt(days, year, cooldown, Random.nextInt(n))
     }
 
     /** Строгая хронология: от самых новых к старым, без случайности. */
@@ -112,5 +127,36 @@ class PhotoPicker(private val dao: PhotoDao) {
          * 0,5^(1/bias), и подпись обещала «свежие 79 %» вместо 12,5 %.
          */
         fun medianShare(bias: Float): Double = 0.5.pow(bias.toDouble())
+
+        /** Дни «этого дня» ±[window] в виде «ММ-ДД» и текущий год. */
+        fun memoryDays(window: Int, now: java.util.Calendar = java.util.Calendar.getInstance()): Pair<List<String>, Int> {
+            val year = now.get(java.util.Calendar.YEAR)
+            val days = (-window..window).map { d ->
+                val c = now.clone() as java.util.Calendar
+                c.add(java.util.Calendar.DAY_OF_YEAR, d)
+                "%02d-%02d".format(c.get(java.util.Calendar.MONTH) + 1, c.get(java.util.Calendar.DAY_OF_MONTH))
+            }
+            return days to year
+        }
+
+        /**
+         * Подпись «N лет назад», если снимок сделан в «этот день» (±[window]) прошлого года; иначе null.
+         * Показывается рядом с датой снимка.
+         */
+        fun memoryLabel(takenAt: Long, exact: Boolean, window: Int, now: java.util.Calendar = java.util.Calendar.getInstance()): String? {
+            if (!exact || takenAt <= 0) return null
+            val t = java.util.Calendar.getInstance().apply { timeInMillis = takenAt }
+            val years = now.get(java.util.Calendar.YEAR) - t.get(java.util.Calendar.YEAR)
+            if (years < 1) return null
+            val same = (now.clone() as java.util.Calendar).apply { set(java.util.Calendar.YEAR, t.get(java.util.Calendar.YEAR)) }
+            val diffDays = kotlin.math.abs((same.timeInMillis - t.timeInMillis) / DAY_MS)
+            if (diffDays > window) return null
+            val word = when {
+                years % 10 == 1 && years % 100 != 11 -> "год"
+                years % 10 in 2..4 && years % 100 !in 12..14 -> "года"
+                else -> "лет"
+            }
+            return "$years $word назад"
+        }
     }
 }

@@ -14,6 +14,7 @@ import com.fotoframe.data.prefs.FitMode
 import com.fotoframe.data.prefs.SlideshowSettings
 import com.fotoframe.data.prefs.enabledMuseums
 import com.fotoframe.data.prefs.musicVolumeAt
+import com.fotoframe.data.prefs.sleepingAt
 import com.fotoframe.source.Folder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -100,7 +101,10 @@ data class SlideshowState(
     val pendingDelete: PendingDelete? = null,
 
     /** Погода для подписи; null — выключена или пока не загрузилась. */
-    val weather: Weather? = null
+    val weather: Weather? = null,
+
+    /** 1.3: рамка спит по расписанию экрана — чёрный экран или тусклые часы, ни показа, ни загрузок. */
+    val sleeping: Boolean = false
 ) {
     val zoomed: Boolean get() = zoom > 1.01f
 }
@@ -343,11 +347,24 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
             var musicCheckedAt = System.currentTimeMillis()
             while (true) {
                 // Ночной режим музыки: раз в минуту сверить громкость с часами.
-                if (System.currentTimeMillis() - musicCheckedAt > 60_000) {
+                if (System.currentTimeMillis() - musicCheckedAt > 60_000 && !_state.value.sleeping) {
                     musicCheckedAt = System.currentTimeMillis()
                     applyMusic()
                 }
                 val s = _state.value
+                // 1.3: расписание экрана — ночью не листаем и ничего не качаем (кадры не берутся из очереди,
+                // значит она и не пополняется); утром — сразу новый кадр
+                val sleepNow = s.settings.sleepingAt(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
+                if (sleepNow != s.sleeping) {
+                    _state.value = _state.value.copy(sleeping = sleepNow)
+                    if (sleepNow) { Log.i(TAG, "Расписание: рамка спит"); music.stop() }
+                    else { Log.i(TAG, "Расписание: утро"); applyMusic(); advance(); continue }
+                }
+                if (sleepNow) {
+                    lastAdvanceAt = System.currentTimeMillis()
+                    delay(15_000)
+                    continue
+                }
                 if (s.paused || s.inHistory || s.zoomed || s.menu != null) {
                     // Стоим: снимок, к которому вернулись или который поставили
                     // на паузу, не должен уехать сразу после возобновления.
@@ -1269,7 +1286,10 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 val settings = _state.value.settings
-                val slide = buildSlide(settings, exclude = reservedIds()) ?: break
+                // (1.3: неудачный кадр отсеивается возвратом null — пробуем ещё пару раз, а не бросаем очередь)
+                val slide = buildSlide(settings, exclude = reservedIds())
+                    ?: buildSlide(settings, exclude = reservedIds())
+                    ?: buildSlide(settings, exclude = reservedIds()) ?: break
                 queue.addLast(slide)
                 // Ближайшие — сразу в память, остальные лежат на диске.
                 // В фоне ждать можно дольше: два исходника с Диска по 8 МБ
@@ -1482,6 +1502,16 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
             tryOrNull { enricher.enrichNow(base, url) }
         } ?: base
 
+        // 1.3: отсев неудачных кадров (смазанные, тёмные, пересвеченные) — свои снимки, не картины
+        if (settings.skipPoor && photo.sourceId !in com.fotoframe.source.MUSEUM_SOURCES) {
+            val q = qualityOf(photo, url)
+            if (q >= 2) {
+                dao.skipInCycle(listOf(photo.id))
+                Log.i(TAG, "Качество: ${photo.displayName} — " + when (q) { 2 -> "смазан"; 3 -> "слишком тёмный"; else -> "пересвечен" } + ", пропущен")
+                return null
+            }
+        }
+
         if (!settings.pairPortraits) return Slide(photo, url)
 
         if (!isPortrait(photo)) {
@@ -1504,6 +1534,17 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         }
         Log.i(TAG, "Кадр ${photo.displayName}: пара с ${pair.first.displayName} (${pair.first.sourceId})")
         return Slide(photo, url, pair.first, pair.second)
+    }
+
+    /** 1.3: качество кадра — посчитанное раньше или сейчас по уменьшенной копии (файл уже в кэше). */
+    private suspend fun qualityOf(p: Photo, url: String): Int {
+        if (p.quality != 0) return p.quality
+        val req = coil.request.ImageRequest.Builder(application).data(url).size(512).allowHardware(false).build()
+        val r = tryOrNull { coil.Coil.imageLoader(application).execute(req) } as? coil.request.SuccessResult ?: return 1
+        val bm = (r.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return 1
+        val q = tryOrNull { withContext(Dispatchers.Default) { ImageSignals.quality(bm) } } ?: 1
+        dao.setQuality(p.id, q)
+        return q
     }
 
     /**

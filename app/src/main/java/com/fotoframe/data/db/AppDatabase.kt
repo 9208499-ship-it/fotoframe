@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [Photo::class], version = 8, exportSchema = true)
+@Database(entities = [Photo::class], version = 9, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun photoDao(): PhotoDao
@@ -32,7 +32,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "fotoframe.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .fallbackToDestructiveMigrationFrom(1)
                     .build()
                     .also { instance = it }
@@ -80,6 +80,13 @@ abstract class AppDatabase : RoomDatabase() {
         private val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE photos ADD COLUMN rotation INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        /** 1.3: качество кадра (отсев смазанных, тёмных и пересвеченных). */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE photos ADD COLUMN quality INTEGER NOT NULL DEFAULT 0")
             }
         }
 

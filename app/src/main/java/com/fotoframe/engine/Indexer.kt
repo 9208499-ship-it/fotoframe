@@ -1,5 +1,6 @@
 package com.fotoframe.engine
 
+import com.fotoframe.data.prefs.sleepingAt
 import com.fotoframe.data.prefs.enabledMuseums
 
 import android.content.Context
@@ -219,6 +220,10 @@ class IndexWorker(
         val settings = app.settingsStore
         val indexer = Indexer(dao, settings)
         val current = settings.settings.first()
+
+        // 1.3: ночью по расписанию экрана рамка спит — NAS и Диск не трогаем, обход будет утром
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        if (current.sleepingAt(hour)) return androidx.work.ListenableWorker.Result.success()
 
         if (startedAt - settings.lastIndexAt() >= MIN_GAP_MS) {
             val results = ArrayList<String>()

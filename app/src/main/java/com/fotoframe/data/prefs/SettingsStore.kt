@@ -48,6 +48,24 @@ enum class Transition {
 }
 
 /** Как кадр вписывается в экран. */
+/** 1.3: рама вокруг кадра в режиме «целиком» — как картина на стене (заставка LG, Samsung The Frame). */
+enum class FrameStyle {
+    NONE,
+    /** Золотой багет. */
+    GOLD,
+    /** Тёмное дерево. */
+    DARK_WOOD,
+    /** Светлое дерево. */
+    LIGHT_WOOD,
+    /** Узкая чёрная, современная. */
+    BLACK,
+    /** Узкая белая, галерейная. */
+    WHITE
+}
+
+/** 1.3: где погода: вместе с часами (как раньше) или в своём углу — не подпрыгивает от подписей кадра. */
+enum class WeatherCorner { WITH_CLOCK, TOP_LEFT, TOP_RIGHT, BOTTOM_RIGHT }
+
 enum class FitMode {
     /** Целиком, поля закрашиваются размытым фоном из самого снимка. */
     FIT_BLUR,
@@ -323,6 +341,45 @@ data class SlideshowSettings(
     /** ПИН-код на вход в настройки. Пусто — без кода. */
     val settingsPin: String = "",
 
+    /**
+     * 1.3: блокировка (режим киоска) — планшет на подоконнике: приложение закреплено на экране (закрепление Android),
+     * выход и вход в настройки — только по [settingsPin].
+     */
+    val kioskLock: Boolean = false,
+
+    /** 1.3: часы, погода и подписи раз в несколько минут чуть сдвигаются — защита OLED-экрана от выгорания. */
+    val burnInShift: Boolean = true,
+
+    /** 1.3: «В этот день»: доля кадров (0–50 %) из снимков, сделанных в этот же день в прошлые годы; 0 — выключено. */
+    val memoriesShare: Int = 20,
+    /** Сколько дней до и после сегодняшней даты считается «этим днём». */
+    val memoriesWindowDays: Int = 3,
+
+    /** 1.3: расписание экрана: с [sleepFrom] до [sleepTo] часов показ спит — чёрный экран или тусклые часы. */
+    val screenSleep: Boolean = false,
+    val sleepFrom: Int = 23,
+    val sleepTo: Int = 7,
+    /** Ночью — тусклые часы (true) или совсем чёрный экран (false). */
+    val sleepClock: Boolean = true,
+
+    /** 1.3: рама и паспарту в режиме «целиком» — для своих снимков и для картин музеев отдельно. */
+    val framePhotos: FrameStyle = FrameStyle.NONE,
+    val matPhotos: Boolean = false,
+    val frameArt: FrameStyle = FrameStyle.NONE,
+    val matArt: Boolean = true,
+
+    /** 1.3: не показывать смазанные, слишком тёмные и пересвеченные снимки. */
+    val skipPoor: Boolean = false,
+
+    /** 1.3: погода — угол; появление на [weatherShowSec] с раз в [weatherEveryMin] минут (0 — всегда видна). */
+    val weatherCorner: WeatherCorner = WeatherCorner.WITH_CLOCK,
+    val weatherShowSec: Int = 0,
+    val weatherEveryMin: Int = 2,
+    /** Описание погоды словами («переменная облачность»); выключено — только значок и цифры. */
+    val weatherCondition: Boolean = true,
+    /** Текущая погода и прогноз по дням одной строкой. */
+    val weatherOneLine: Boolean = false,
+
     /** Запускать рамку после включения устройства. */
     val autostart: Boolean = false,
 
@@ -426,6 +483,24 @@ class SettingsStore(private val context: Context) {
         val musicNightTo = intPreferencesKey("music_night_to")
         val musicNightVolume = intPreferencesKey("music_night_volume")
         val settingsPin = stringPreferencesKey("settings_pin")
+        val kioskLock = booleanPreferencesKey("kiosk_lock")
+        val burnInShift = booleanPreferencesKey("burn_in_shift")
+        val memoriesShare = intPreferencesKey("memories_share")
+        val memoriesWindowDays = intPreferencesKey("memories_window_days")
+        val screenSleep = booleanPreferencesKey("screen_sleep")
+        val sleepFrom = intPreferencesKey("sleep_from")
+        val sleepTo = intPreferencesKey("sleep_to")
+        val sleepClock = booleanPreferencesKey("sleep_clock")
+        val framePhotos = stringPreferencesKey("frame_photos")
+        val matPhotos = booleanPreferencesKey("mat_photos")
+        val frameArt = stringPreferencesKey("frame_art")
+        val matArt = booleanPreferencesKey("mat_art")
+        val skipPoor = booleanPreferencesKey("skip_poor")
+        val weatherCorner = stringPreferencesKey("weather_corner")
+        val weatherShowSec = intPreferencesKey("weather_show_sec")
+        val weatherEveryMin = intPreferencesKey("weather_every_min")
+        val weatherCondition = booleanPreferencesKey("weather_condition")
+        val weatherOneLine = booleanPreferencesKey("weather_one_line")
         val autostart = booleanPreferencesKey("autostart")
         val yandexOriginals = booleanPreferencesKey("yandex_originals")
         val showForecast = booleanPreferencesKey("show_forecast")
@@ -515,6 +590,24 @@ class SettingsStore(private val context: Context) {
             musicNightTo = p[Keys.musicNightTo] ?: defaults.musicNightTo,
             musicNightVolume = p[Keys.musicNightVolume] ?: defaults.musicNightVolume,
             settingsPin = p[Keys.settingsPin] ?: defaults.settingsPin,
+            kioskLock = p[Keys.kioskLock] ?: defaults.kioskLock,
+            burnInShift = p[Keys.burnInShift] ?: defaults.burnInShift,
+            memoriesShare = p[Keys.memoriesShare] ?: defaults.memoriesShare,
+            memoriesWindowDays = p[Keys.memoriesWindowDays] ?: defaults.memoriesWindowDays,
+            screenSleep = p[Keys.screenSleep] ?: defaults.screenSleep,
+            sleepFrom = p[Keys.sleepFrom] ?: defaults.sleepFrom,
+            sleepTo = p[Keys.sleepTo] ?: defaults.sleepTo,
+            sleepClock = p[Keys.sleepClock] ?: defaults.sleepClock,
+            framePhotos = p[Keys.framePhotos]?.let { runCatching { FrameStyle.valueOf(it) }.getOrNull() } ?: defaults.framePhotos,
+            matPhotos = p[Keys.matPhotos] ?: defaults.matPhotos,
+            frameArt = p[Keys.frameArt]?.let { runCatching { FrameStyle.valueOf(it) }.getOrNull() } ?: defaults.frameArt,
+            matArt = p[Keys.matArt] ?: defaults.matArt,
+            skipPoor = p[Keys.skipPoor] ?: defaults.skipPoor,
+            weatherCorner = p[Keys.weatherCorner]?.let { runCatching { WeatherCorner.valueOf(it) }.getOrNull() } ?: defaults.weatherCorner,
+            weatherShowSec = p[Keys.weatherShowSec] ?: defaults.weatherShowSec,
+            weatherEveryMin = p[Keys.weatherEveryMin] ?: defaults.weatherEveryMin,
+            weatherCondition = p[Keys.weatherCondition] ?: defaults.weatherCondition,
+            weatherOneLine = p[Keys.weatherOneLine] ?: defaults.weatherOneLine,
             autostart = p[Keys.autostart] ?: defaults.autostart,
             yandexOriginals = p[Keys.yandexOriginals] ?: defaults.yandexOriginals,
             showForecast = p[Keys.showForecast] ?: defaults.showForecast,
@@ -607,6 +700,24 @@ class SettingsStore(private val context: Context) {
     suspend fun setMusicNightVolume(v: Int) = edit { it[Keys.musicNightVolume] = v.coerceIn(0, 100) }
     suspend fun setSettingsPin(v: String) = edit { it[Keys.settingsPin] = v.filter { c -> c.isDigit() }.take(8) }
     suspend fun setAutostart(v: Boolean) = edit { it[Keys.autostart] = v }
+    suspend fun setKioskLock(v: Boolean) = edit { it[Keys.kioskLock] = v }
+    suspend fun setBurnInShift(v: Boolean) = edit { it[Keys.burnInShift] = v }
+    suspend fun setMemoriesShare(v: Int) = edit { it[Keys.memoriesShare] = v.coerceIn(0, 50) }
+    suspend fun setMemoriesWindowDays(v: Int) = edit { it[Keys.memoriesWindowDays] = v.coerceIn(0, 14) }
+    suspend fun setScreenSleep(v: Boolean) = edit { it[Keys.screenSleep] = v }
+    suspend fun setSleepFrom(h: Int) = edit { it[Keys.sleepFrom] = Math.floorMod(h, 24) }
+    suspend fun setSleepTo(h: Int) = edit { it[Keys.sleepTo] = Math.floorMod(h, 24) }
+    suspend fun setSleepClock(v: Boolean) = edit { it[Keys.sleepClock] = v }
+    suspend fun setFramePhotos(v: FrameStyle) = edit { it[Keys.framePhotos] = v.name }
+    suspend fun setMatPhotos(v: Boolean) = edit { it[Keys.matPhotos] = v }
+    suspend fun setFrameArt(v: FrameStyle) = edit { it[Keys.frameArt] = v.name }
+    suspend fun setMatArt(v: Boolean) = edit { it[Keys.matArt] = v }
+    suspend fun setSkipPoor(v: Boolean) = edit { it[Keys.skipPoor] = v }
+    suspend fun setWeatherCorner(v: WeatherCorner) = edit { it[Keys.weatherCorner] = v.name }
+    suspend fun setWeatherShowSec(v: Int) = edit { it[Keys.weatherShowSec] = v.coerceIn(0, 120) }
+    suspend fun setWeatherEveryMin(v: Int) = edit { it[Keys.weatherEveryMin] = v.coerceIn(1, 30) }
+    suspend fun setWeatherCondition(v: Boolean) = edit { it[Keys.weatherCondition] = v }
+    suspend fun setWeatherOneLine(v: Boolean) = edit { it[Keys.weatherOneLine] = v }
     suspend fun setYandexOriginals(v: Boolean) = edit { it[Keys.yandexOriginals] = v }
     suspend fun setShowForecast(v: Boolean) = edit { it[Keys.showForecast] = v }
     suspend fun setForecastDays(v: Int) = edit { it[Keys.forecastDays] = v.coerceIn(1, FORECAST_DAYS_MAX) }
@@ -753,4 +864,10 @@ fun SlideshowSettings.enabledMuseums(): Set<String> = buildSet {
     if (artHermitage) add("hermitage")
     if (artMet) add("met")
     if (artCleveland) add("cleveland")
+}
+
+/** 1.3: спит ли сейчас экран по расписанию [SlideshowSettings.screenSleep]. */
+fun SlideshowSettings.sleepingAt(hour: Int): Boolean {
+    if (!screenSleep || sleepFrom == sleepTo) return false
+    return if (sleepFrom < sleepTo) hour in sleepFrom until sleepTo else hour >= sleepFrom || hour < sleepTo
 }

@@ -135,7 +135,10 @@ data class Photo(
      * обновлении и вернул бы скрытое обратно. Файл в хранилище не трогается,
      * вернуть можно из настроек.
      */
-    val hidden: Boolean = false
+    val hidden: Boolean = false,
+
+    /** 1.3: качество кадра: 0 — не проверен, 1 — хороший, 2 — смазан, 3 — слишком тёмный, 4 — пересвечен. */
+    val quality: Int = 0
 ) {
     val isPortrait: Boolean get() = height > width
 }

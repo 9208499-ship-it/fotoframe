@@ -44,6 +44,41 @@ class MainActivity : ComponentActivity() {
     /** Ждём ПИН-код перед настройками. */
     private var pinAsk by mutableStateOf(false)
 
+    private var kioskApplied = false
+
+    /** 1.3: ждём ПИН-код перед выходом (блокировка планшета). */
+    private var exitAsk by mutableStateOf(false)
+
+    /** 1.3: блокировка включена: выход и настройки — только по ПИН-коду, приложение закреплено на экране. */
+    private fun kioskOn(): Boolean = vm.state.value.settings.let { it.kioskLock && it.settingsPin.isNotBlank() }
+
+    private fun lockTaskActive(): Boolean = try {
+        (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).lockTaskModeState !=
+            android.app.ActivityManager.LOCK_TASK_MODE_NONE
+    } catch (e: Exception) { false }
+
+    /**
+     * Закрепить приложение на экране (закрепление приложений Android): «Домой» и «Недавние» не работают, пока
+     * не открепят. Первый раз Android спрашивает разрешения; если закрепление выключено в настройках системы —
+     * подсказка, где его включить.
+     */
+    private fun applyKiosk() {
+        if (!kioskOn()) { if (lockTaskActive()) try { stopLockTask() } catch (e: Exception) { }; return }
+        if (lockTaskActive()) return
+        try { startLockTask() } catch (e: Exception) { }
+        lifecycleScope.launch {
+            kotlinx.coroutines.delay(4000)
+            if (kioskOn() && !lockTaskActive()) status = "Блокировка: включите в настройках Android «Закрепление приложений» " +
+                "(Безопасность → Дополнительно), и лучше с запросом PIN-кода перед откреплением"
+        }
+    }
+
+    /** Правильный ПИН на выход: открепить и закрыть. */
+    private fun unlockAndExit() {
+        try { if (lockTaskActive()) stopLockTask() } catch (e: Exception) { }
+        finish()
+    }
+
     /** Открыть настройки — через ПИН-код, если он задан. */
     private fun openSettings() {
         if (vm.state.value.settings.settingsPin.isBlank()) showSettings = true else pinAsk = true
@@ -424,11 +459,26 @@ class MainActivity : ComponentActivity() {
                         onCancel = { pinAsk = false }
                     )
                 }
+                if (exitAsk) {
+                    com.fotoframe.ui.PinDialog(
+                        pin = state.settings.settingsPin,
+                        onSuccess = { exitAsk = false; unlockAndExit() },
+                        onCancel = { exitAsk = false }
+                    )
+                }
             }
         }
 
         requestMediaPermission()
         vm.start()
+
+        // 1.3: блокировку включили или выключили в настройках — закрепить или открепить сразу
+        lifecycleScope.launch {
+            vm.state.collect { st ->
+                val want = st.settings.kioskLock && st.settings.settingsPin.isNotBlank()
+                if (want != kioskApplied) { kioskApplied = want; applyKiosk() }
+            }
+        }
 
         // Заставка может включиться поверх открытого приложения, а на части
         // прошивок окно под ней не получает onStop — тогда шли бы два показа
@@ -604,9 +654,9 @@ class MainActivity : ComponentActivity() {
             return super.onKeyDown(keyCode, event)
         }
 
-        if (pinAsk) {
+        if (pinAsk || exitAsk) {
             if (keyCode == KeyEvent.KEYCODE_BACK) {
-                pinAsk = false
+                pinAsk = false; exitAsk = false
                 return true
             }
             return super.onKeyDown(keyCode, event)
@@ -683,6 +733,8 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_DPAD_DOWN -> {
                 openSettings(); true
             }
+            // 1.3: блокировка — выход только по ПИН-коду
+            KeyEvent.KEYCODE_BACK -> if (kioskOn()) { exitAsk = true; true } else super.onKeyDown(keyCode, event)
             else -> super.onKeyDown(keyCode, event)
         }
     }
@@ -728,6 +780,11 @@ class MainActivity : ComponentActivity() {
         }
         // Второй раз при повороте экрана не применять.
         keys.forEach { intent.removeExtra(it) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyKiosk()
     }
 
     override fun onStart() {
