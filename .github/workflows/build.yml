@@ -1,0 +1,47 @@
+# Сборка подписанного APK ФотоФрейма (запуск вручную). Ключ Google Play — только в секретах (FOTOFRAME_*),
+# в репозиторий не попадает; сборка проверяет отпечаток подписи и выкладывает APK в релиз build-N.
+name: build
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Ключ подписи
+        env:
+          KS: ${{ secrets.FOTOFRAME_KEYSTORE_B64 }}
+          SP: ${{ secrets.FOTOFRAME_STORE_PASSWORD }}
+          KA: ${{ secrets.FOTOFRAME_KEY_ALIAS }}
+          KP: ${{ secrets.FOTOFRAME_KEY_PASSWORD }}
+        run: |
+          [ -n "$KS" ] || { echo "::error::нет секрета FOTOFRAME_KEYSTORE_B64"; exit 1; }
+          echo "$KS" | base64 -d > fotoframe.jks
+          printf 'storeFile=fotoframe.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$SP" "$KA" "$KP" > keystore.properties
+      - name: Сборка
+        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+      - name: Проверка подписи
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          D=$("$BT/apksigner" verify --print-certs "$APK" | grep -m1 'SHA-256' | awk '{print $NF}')
+          echo "$APK: $D"
+          [ "$D" = "5e1154d60b15150ba4314e213c49c1b4346aa4ed1a096381582f5a32c2d02ee9" ] || { echo "::error::подписан не тем ключом"; exit 1; }
+          echo "APK=$APK" >> "$GITHUB_ENV"
+      - name: APK в релиз
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.run_number }}
+        run: |
+          V=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
+          cp "$APK" "FotoFrame-$V-b$N.apk"
+          rm -f fotoframe.jks keystore.properties
+          gh release create "build-$N" "FotoFrame-$V-b$N.apk" --title "ФотоФрейм $V (сборка $N)" --notes "ручной запуск" --latest
