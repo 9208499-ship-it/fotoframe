@@ -1,5 +1,6 @@
 # Сборка подписанного APK ФотоФрейма (запуск вручную). Ключ Google Play — только в секретах (FOTOFRAME_*),
-# в репозиторий не попадает; сборка проверяет отпечаток подписи и выкладывает APK в релиз build-N.
+# в репозиторий не попадает; сборка проверяет отпечаток подписи и выкладывает APK в выпуск vX.Y (по нему рамки
+# находят обновление).
 name: build
 on:
   workflow_dispatch:
@@ -42,6 +43,9 @@ jobs:
           N: ${{ github.run_number }}
         run: |
           V=$(grep -m1 'versionName' app/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
-          cp "$APK" "FotoFrame-$V-b$N.apk"
           rm -f fotoframe.jks keystore.properties
-          gh release create "build-$N" "FotoFrame-$V-b$N.apk" --title "ФотоФрейм $V (сборка $N)" --notes "ручной запуск" --latest
+          cp "$APK" "FotoFrame-$V.apk"
+          # выпуск vX.Y — по нему рамки находят обновление; номер версии нужно поднимать к каждому выпуску
+          if gh release view "v$V" >/dev/null 2>&1; then echo "::error::выпуск v$V уже есть — поднимите versionName"; exit 1; fi
+          NOTES=$(awk 'NR>1 && /^FotoFrame [0-9]/{exit} NR>1{print}' CHANGELOG.txt)
+          gh release create "v$V" "FotoFrame-$V.apk" --title "ФотоФрейм $V" --notes "${NOTES:-ручной запуск}" --latest

@@ -459,6 +459,8 @@ class MainActivity : ComponentActivity() {
                         onCancel = { pinAsk = false }
                     )
                 }
+                // 1.3: предложение обновиться с GitHub
+                com.fotoframe.ui.UpdateDialogHost()
                 if (exitAsk) {
                     com.fotoframe.ui.PinDialog(
                         pin = state.settings.settingsPin,
@@ -471,6 +473,8 @@ class MainActivity : ComponentActivity() {
 
         requestMediaPermission()
         vm.start()
+        // 1.3: раз в день — нет ли новой версии на GitHub
+        if (savedInstanceState == null) lifecycleScope.launch { com.fotoframe.engine.Updater.checkAtStart(applicationContext) }
 
         // 1.3: блокировку включили или выключили в настройках — закрепить или открепить сразу
         lifecycleScope.launch {

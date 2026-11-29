@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fotoframe.data.db.Photo
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.fotoframe.engine.City
 import com.fotoframe.data.prefs.FitMode
 import com.fotoframe.data.prefs.YANDEX_REFRESH_STEP
@@ -835,6 +836,9 @@ fun SettingsScreen(
         }
 
         item { SectionTitle("Обслуживание") }
+
+        // 1.3: обновления с GitHub
+        item { UpdatesCard() }
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -1887,3 +1891,31 @@ private fun frameLabel(f: com.fotoframe.data.prefs.FrameStyle): String = when (f
 
 /** 1.3: сколько секунд видна погода. */
 private val WEATHER_SHOW_STEPS = listOf(0, 10, 15, 20, 30, 45, 60)
+
+/** 1.3: обновления с GitHub — версия, «Проверить сейчас», автопроверка раз в день. */
+@Composable
+private fun UpdatesCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var auto by remember { mutableStateOf(com.fotoframe.engine.Updater.auto(context)) }
+    var result by remember { mutableStateOf<String?>(null) }
+    RowCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Обновления — версия ${com.fotoframe.engine.Updater.current(context)}", color = Color.White, fontSize = 20.sp)
+            Text("Новые версии приходят с GitHub: раз в день рамка проверяет и предлагает обновиться",
+                color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp)
+            Button(onClick = {
+                result = "Проверяю…"
+                scope.launch {
+                    result = when (com.fotoframe.engine.Updater.checkNow(context)) {
+                        true -> null
+                        false -> "Установлена последняя версия"
+                        null -> "Нет связи с GitHub"
+                    }
+                }
+            }) { Text("Проверить обновления") }
+            result?.let { Text(it, color = Color.White.copy(alpha = 0.75f), fontSize = 15.sp) }
+            ToggleLine("Проверять раз в день", null, auto, onChange = { v -> auto = v; com.fotoframe.engine.Updater.setAuto(context, v) })
+        }
+    }
+}
