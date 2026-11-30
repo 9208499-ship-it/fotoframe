@@ -186,14 +186,28 @@ class Indexer(
             }
     }
 
-    private companion object {
-        const val TAG = "Indexer"
+    companion object {
+        /** 1.4: итог обхода всех источников одной строкой: «добавлено 3, удалено 1». */
+        fun summary(all: List<Pair<String, Result>>): String {
+            val ok = all.filter { it.second.ok }
+            val added = ok.sumOf { it.second.added }
+            val removed = ok.sumOf { it.second.removed }
+            val names = mapOf("local" to "устройство", "yandex" to "Яндекс.Диск", "smb" to "сетевая папка")
+            val failed = all.filterNot { it.second.ok }.map { names[it.first] ?: it.first }
+            return buildString {
+                append("добавлено $added")
+                if (removed > 0) append(", удалено $removed")
+                if (failed.isNotEmpty()) append("; не ответили: " + failed.joinToString())
+            }
+        }
+
+        private const val TAG = "Indexer"
 
         /** Меньше этого удаляем без вопросов — обычная уборка. */
-        const val REMOVE_GUARD_MIN = 50
+        private const val REMOVE_GUARD_MIN = 50
 
         /** Больше этой доли коллекции за один обход — подозрительно. */
-        const val REMOVE_GUARD_SHARE = 0.2
+        private const val REMOVE_GUARD_SHARE = 0.2
     }
 }
 
@@ -225,17 +239,24 @@ class IndexWorker(
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         if (current.sleepingAt(hour)) return androidx.work.ListenableWorker.Result.success()
 
-        if (startedAt - settings.lastIndexAt() >= MIN_GAP_MS) {
+        // 1.4: период — из настроек («каждый час / 6 часов / раз в сутки / вручную»); задача сама
+        // просыпается раз в час и решает, пора ли. Чуть раньше срока — не беда: часовой запуск
+        // не должен из-за пары минут переехать на следующий час.
+        val every = current.indexEveryHours
+        val due = every > 0 && startedAt - settings.lastIndexAt() >= every * 60L * 60 * 1000 - SLACK_MS
+        if (due) {
             val results = ArrayList<String>()
+            val all = ArrayList<Pair<String, Indexer.Result>>()
+            fun run(label: String, r: Indexer.Result) { results += "$label: " + r.describe(); all += label to r }
 
-            results += "local: " + indexer.index(app.sources.local, current.localFolder.ifBlank { "*" }).describe()
+            run("local", indexer.index(app.sources.local, current.localFolder.ifBlank { "*" }))
 
             if (current.yandexToken != null) {
-                results += "yandex: " + indexer.index(app.sources.yandex, current.yandexFolder).describe()
+                run("yandex", indexer.index(app.sources.yandex, current.yandexFolder))
             }
 
             if (current.smbHost.isNotBlank() && current.smbShare.isNotBlank()) {
-                results += "smb: " + indexer.index(app.sources.smb, current.smbFolder).describe()
+                run("smb", indexer.index(app.sources.smb, current.smbFolder))
             }
 
             // Музеи обходятся только в режиме картин: вне его их списки не нужны.
@@ -250,9 +271,9 @@ class IndexWorker(
             // Новые записи входят в индекс допущенными; фильтр надо применить,
             // иначе до ручного обновления на экран попадали бы и скриншоты.
             tryOrNull { ContentFilter(dao).apply(current) }
-            settings.setLastIndexAt(System.currentTimeMillis())
+            settings.setLastIndex(System.currentTimeMillis(), "сам, " + Indexer.summary(all))
         } else {
-            Log.i(TAG, "Обход пропущен: индекс обновлялся меньше часа назад")
+            Log.i(TAG, if (every == 0) "Обход пропущен: автообновление выключено" else "Обход пропущен: ещё не время")
         }
 
         // Досчитываем даты, координаты, города и лица — сколько успеем
@@ -278,14 +299,15 @@ class IndexWorker(
         /** Во столько укладывается один запуск — с запасом до системного лимита в 10 минут. */
         private const val BUDGET_MS = 8L * 60 * 1000
 
-        /** Чаще этого обход источников не повторяется. */
-        private const val MIN_GAP_MS = 60L * 60 * 1000
+        /** Запас к сроку обхода: запуски WorkManager гуляют на несколько минут. */
+        private const val SLACK_MS = 10L * 60 * 1000
 
         fun schedule(context: Context) {
             // Без требования сети: рамка с одной USB-флешкой иначе никогда
             // не обновляла бы индекс в фоне. Сетевые источники сами
             // сообщат об ошибке, если сети нет.
-            val request = PeriodicWorkRequestBuilder<IndexWorker>(6, TimeUnit.HOURS)
+            // 1.4: раз в час — пора ли обходить, задача решает сама по настройке
+            val request = PeriodicWorkRequestBuilder<IndexWorker>(1, TimeUnit.HOURS)
                 .build()
 
             // UPDATE, а не KEEP: изменённые здесь интервал или ограничения

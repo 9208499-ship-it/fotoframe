@@ -1887,6 +1887,8 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun reindexIfStale(maxAgeMs: Long, onDone: (String) -> Unit = {}) {
         viewModelScope.launch {
+            // 1.4: «только вручную» — и при запуске тоже не обходим
+            if (application.settingsStore.settings.first().indexEveryHours == 0) return@launch
             val last = application.settingsStore.lastIndexAt()
             if (System.currentTimeMillis() - last >= maxAgeMs) reindex(onDone = onDone)
         }
@@ -1920,16 +1922,22 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
 
-                report.append("Устройство: ${indexer.index(application.sources.local, settings.localFolder.ifBlank { "*" }, force).describe()}")
+                val all = ArrayList<Pair<String, Indexer.Result>>()
+                val local = indexer.index(application.sources.local, settings.localFolder.ifBlank { "*" }, force)
+                all += "local" to local
+                report.append("Устройство: ${local.describe()}")
 
                 if (settings.yandexToken != null) {
-                    report.append("\nЯндекс.Диск: ${indexer.index(application.sources.yandex, settings.yandexFolder, force).describe()}")
+                    val r = indexer.index(application.sources.yandex, settings.yandexFolder, force)
+                    all += "yandex" to r
+                    report.append("\nЯндекс.Диск: ${r.describe()}")
                 } else {
                     report.append("\nЯндекс.Диск: токен не задан")
                 }
 
                 if (settings.smbHost.isNotBlank() && settings.smbShare.isNotBlank()) {
                     val r = indexer.index(application.sources.smb, settings.smbFolder, force)
+                    all += "smb" to r
                     val detail = application.sources.smb.lastError
                     report.append("\nСетевая папка: " + if (r.ok) r.describe() else (detail ?: r.error))
                 }
@@ -1937,7 +1945,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 val s = application.settingsStore.settings.first()
                 val f = filter.apply(s)
                 report.append("\n" + f.describe())
-                application.settingsStore.setLastIndexAt(System.currentTimeMillis())
+                application.settingsStore.setLastIndex(System.currentTimeMillis(), "кнопкой, " + Indexer.summary(all))
                 onDone(report.toString().trim())
 
                 // Ручное обновление — повод дать ещё попытки тому, что не

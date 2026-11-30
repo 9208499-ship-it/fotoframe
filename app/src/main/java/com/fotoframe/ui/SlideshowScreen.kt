@@ -206,7 +206,8 @@ fun SlideshowScreen(
         }
         // 1.3: защита OLED от выгорания — надписи раз в несколько минут чуть сдвигаются
         val drift = burnInDrift(state.settings.burnInShift)
-        CompositionLocalProvider(LocalDensity provides scaled) {
+        val tint = Color(state.settings.textTint.argb)
+        CompositionLocalProvider(LocalDensity provides scaled, LocalTint provides tint) {
             Overlay(state, Modifier.align(Alignment.BottomStart).offset(drift.first, drift.second))
         }
 
@@ -218,7 +219,7 @@ fun SlideshowScreen(
                 com.fotoframe.data.prefs.WeatherCorner.TOP_RIGHT -> Alignment.TopEnd
                 else -> Alignment.BottomEnd
             }
-            CompositionLocalProvider(LocalDensity provides scaled) {
+            CompositionLocalProvider(LocalDensity provides scaled, LocalTint provides tint) {
                 Box(Modifier.align(align).offset(drift.first, drift.second).padding(40.dp)) {
                     WeatherBlock(w, state.settings, System.currentTimeMillis(),
                         end = wc != com.fotoframe.data.prefs.WeatherCorner.TOP_LEFT)
@@ -593,6 +594,9 @@ private fun SecondCaption(
 }
 
 /** Тонкая тень под текстом — иначе светлые снимки съедают подписи. */
+/** 1.4: цвет надписей поверх кадра — из настройки «Цвет надписей». */
+private val LocalTint = androidx.compose.runtime.compositionLocalOf { Color.White }
+
 @Composable
 private fun Text(
     text: String,
@@ -618,7 +622,7 @@ private fun Text(
             text = text,
             fontSize = fontSize,
             fontWeight = weight,
-            color = Color.White.copy(alpha = alpha),
+            color = LocalTint.current.copy(alpha = alpha),
             maxLines = lines,
             softWrap = !oneLine,
             overflow = TextOverflow.Ellipsis

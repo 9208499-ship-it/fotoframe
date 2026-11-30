@@ -30,6 +30,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -625,6 +626,13 @@ fun SettingsScreen(
                         onPrev = { onEdit { setTextScale(((settings.textScale * 10).roundToInt() - 1) / 10f) } },
                         onNext = { onEdit { setTextScale(((settings.textScale * 10).roundToInt() + 1) / 10f) } }
                     )
+                    // 1.4: цвет надписей — яркий жёлтый читается и на светлом, и на пёстром кадре
+                    ChoiceRow(
+                        "Цвет надписей (часы, дата, погода, подписи)",
+                        com.fotoframe.data.prefs.TextTint.entries.toList(),
+                        settings.textTint,
+                        { it.label }
+                    ) { v -> onEdit { setTextTint(v) } }
 
                     SectionTitle("В этот день")
                     StepperRow(
@@ -839,6 +847,9 @@ fun SettingsScreen(
 
         // 1.3: обновления с GitHub
         item { UpdatesCard() }
+
+        // 1.4: как часто список снимков обновляется сам и когда обновлялся
+        item { AutoIndexCard(settings, onEdit) }
 
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -1893,6 +1904,47 @@ private fun frameLabel(f: com.fotoframe.data.prefs.FrameStyle): String = when (f
 private val WEATHER_SHOW_STEPS = listOf(0, 10, 15, 20, 30, 45, 60)
 
 /** 1.3: обновления с GitHub — версия, «Проверить сейчас», автопроверка раз в день. */
+/**
+ * 1.4: автообновление списка снимков. Фоновый обход сам добавляет новые файлы и убирает пропавшие
+ * (кроме случая, когда пропало подозрительно много — тогда нужна кнопка «удалить пропавшие»).
+ */
+@Composable
+private fun AutoIndexCard(settings: SlideshowSettings, onEdit: (suspend SettingsStore.() -> Unit) -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val store = (context.applicationContext as com.fotoframe.App).settingsStore
+    val last by store.lastIndex.collectAsState(initial = 0L to null)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChoiceRow(
+            "Обновлять список фотографий сам",
+            com.fotoframe.data.prefs.INDEX_EVERY_CHOICES,
+            settings.indexEveryHours,
+            { h -> when (h) { 0 -> "Только вручную"; 1 -> "Каждый час"; 24 -> "Раз в сутки"; else -> "Раз в $h часов" } }
+        ) { h -> onEdit { setIndexEveryHours(h) } }
+        val (at, note) = last
+        Text(
+            (if (at <= 0L) "Список ещё не обновлялся"
+            else "Последнее обновление: " + lastIndexWhen(at) + (note?.let { " ($it)" } ?: "")) +
+                ". Рамка сама находит новые снимки и убирает удалённые; ночью, в часы сна экрана, не обновляет",
+            color = Color.White.copy(alpha = 0.6f), fontSize = 15.sp,
+            modifier = Modifier.padding(horizontal = 8.dp)
+        )
+    }
+}
+
+/** «сегодня 14:05», «вчера 09:30», «28.11 18:00». */
+private fun lastIndexWhen(at: Long): String {
+    val day = java.util.Calendar.getInstance().apply { timeInMillis = at }
+    val today = java.util.Calendar.getInstance()
+    val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(at))
+    val sameYear = day.get(java.util.Calendar.YEAR) == today.get(java.util.Calendar.YEAR)
+    val dd = today.get(java.util.Calendar.DAY_OF_YEAR) - day.get(java.util.Calendar.DAY_OF_YEAR)
+    return when {
+        sameYear && dd == 0 -> "сегодня $time"
+        sameYear && dd == 1 -> "вчера $time"
+        else -> java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(at))
+    }
+}
+
 @Composable
 private fun UpdatesCard() {
     val context = androidx.compose.ui.platform.LocalContext.current

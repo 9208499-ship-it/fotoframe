@@ -402,8 +402,26 @@ data class SlideshowSettings(
      * Размер строк погоды отдельно от остальных надписей: погода длиннее
      * часов, и в общем размере она бывала слишком крупной.
      */
-    val weatherScale: Float = 1f
+    val weatherScale: Float = 1f,
+
+    /** 1.4: цвет часов, даты, погоды и подписей — жёлтый виден на любом кадре. */
+    val textTint: TextTint = TextTint.WHITE,
+
+    /** 1.4: как часто список снимков обновляется сам, в часах; 0 — только кнопкой. */
+    val indexEveryHours: Int = 6
 )
+
+/** 1.4: цвета надписей поверх кадра. */
+enum class TextTint(val argb: Long, val label: String) {
+    WHITE(0xFFFFFFFF, "Белый"),
+    YELLOW(0xFFFFE066, "Жёлтый"),
+    ACID(0xFFE6FF00, "Кислотно-жёлтый"),
+    CYAN(0xFF7FE7FF, "Голубой"),
+    GREEN(0xFF7CFF8A, "Зелёный")
+}
+
+/** 1.4: варианты автообновления списка, часы; 0 — вручную. */
+val INDEX_EVERY_CHOICES = listOf(1, 6, 24, 0)
 
 private val Context.dataStore by preferencesDataStore("settings")
 
@@ -506,6 +524,9 @@ class SettingsStore(private val context: Context) {
         val showForecast = booleanPreferencesKey("show_forecast")
         val forecastDays = intPreferencesKey("forecast_days")
         val weatherScale = floatPreferencesKey("weather_scale")
+        val textTint = stringPreferencesKey("text_tint")
+        val indexEveryHours = intPreferencesKey("index_every_hours")
+        val lastIndexNote = stringPreferencesKey("last_index_note")
 
         /** Служебное, в SlideshowSettings не входит: показ на это не реагирует. */
         val lastIndexAt = longPreferencesKey("last_index_at")
@@ -612,7 +633,9 @@ class SettingsStore(private val context: Context) {
             yandexOriginals = p[Keys.yandexOriginals] ?: defaults.yandexOriginals,
             showForecast = p[Keys.showForecast] ?: defaults.showForecast,
             forecastDays = p[Keys.forecastDays] ?: defaults.forecastDays,
-            weatherScale = p[Keys.weatherScale] ?: defaults.weatherScale
+            weatherScale = p[Keys.weatherScale] ?: defaults.weatherScale,
+            textTint = p[Keys.textTint]?.let { runCatching { TextTint.valueOf(it) }.getOrNull() } ?: defaults.textTint,
+            indexEveryHours = p[Keys.indexEveryHours] ?: defaults.indexEveryHours
         )
     }
 
@@ -721,6 +744,8 @@ class SettingsStore(private val context: Context) {
     suspend fun setYandexOriginals(v: Boolean) = edit { it[Keys.yandexOriginals] = v }
     suspend fun setShowForecast(v: Boolean) = edit { it[Keys.showForecast] = v }
     suspend fun setForecastDays(v: Int) = edit { it[Keys.forecastDays] = v.coerceIn(1, FORECAST_DAYS_MAX) }
+    suspend fun setTextTint(v: TextTint) = edit { it[Keys.textTint] = v.name }
+    suspend fun setIndexEveryHours(v: Int) = edit { it[Keys.indexEveryHours] = v.coerceIn(0, 24) }
     suspend fun setWeatherScale(v: Float) = edit { it[Keys.weatherScale] = v.coerceIn(WEATHER_SCALE_MIN, WEATHER_SCALE_MAX) }
 
     suspend fun setSmb(host: String, share: String, user: String, password: String, folder: String) =
@@ -735,6 +760,10 @@ class SettingsStore(private val context: Context) {
     /** Когда индекс обновлялся в последний раз — чтобы не обходить источники при каждом запуске. */
     suspend fun lastIndexAt(): Long = context.dataStore.data.first()[Keys.lastIndexAt] ?: 0L
     suspend fun setLastIndexAt(at: Long) = edit { it[Keys.lastIndexAt] = at }
+
+    /** 1.4: когда и с каким итогом список обновлялся последний раз — для строки в настройках. */
+    val lastIndex: Flow<Pair<Long, String?>> = context.dataStore.data.map { (it[Keys.lastIndexAt] ?: 0L) to it[Keys.lastIndexNote] }
+    suspend fun setLastIndex(at: Long, note: String) = edit { it[Keys.lastIndexAt] = at; it[Keys.lastIndexNote] = note }
 
     /**
      * Корень, по которому источник обходился в последний раз целиком.
