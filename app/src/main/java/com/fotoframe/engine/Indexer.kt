@@ -2,6 +2,7 @@ package com.fotoframe.engine
 
 import com.fotoframe.data.prefs.sleepingAt
 import com.fotoframe.data.prefs.enabledMuseums
+import com.fotoframe.data.prefs.ncConfigured
 
 import android.content.Context
 import android.util.Log
@@ -192,7 +193,7 @@ class Indexer(
             val ok = all.filter { it.second.ok }
             val added = ok.sumOf { it.second.added }
             val removed = ok.sumOf { it.second.removed }
-            val names = mapOf("local" to "устройство", "yandex" to "Яндекс.Диск", "smb" to "сетевая папка")
+            val names = mapOf("local" to "устройство", "yandex" to "Яндекс.Диск", "smb" to "сетевая папка", "nc" to "Диск")
             val failed = all.filterNot { it.second.ok }.map { names[it.first] ?: it.first }
             return buildString {
                 append("добавлено $added")
@@ -257,6 +258,10 @@ class IndexWorker(
 
             if (current.smbHost.isNotBlank() && current.smbShare.isNotBlank()) {
                 run("smb", indexer.index(app.sources.smb, current.smbFolder))
+            }
+
+            if (current.ncConfigured()) {
+                run("nc", indexer.index(app.sources.nextcloud, current.ncFolder))
             }
 
             // Музеи обходятся только в режиме картин: вне его их списки не нужны.

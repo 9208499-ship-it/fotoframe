@@ -13,6 +13,7 @@ import com.fotoframe.source.SmbSource
 import com.fotoframe.data.prefs.FitMode
 import com.fotoframe.data.prefs.SlideshowSettings
 import com.fotoframe.data.prefs.enabledMuseums
+import com.fotoframe.data.prefs.ncConfigured
 import com.fotoframe.data.prefs.musicVolumeAt
 import com.fotoframe.data.prefs.sleepingAt
 import com.fotoframe.source.Folder
@@ -225,7 +226,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
-            var lastSources: Triple<String?, String, String>? = null
+            var lastSources: List<String?>? = null
             var lastComposition: List<Boolean>? = null
             var lastLocalFolder: String? = null
             var lastMinVideo: Int? = null
@@ -270,7 +271,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
 
                 // Источник подключили или отключили — пересчитать допуск,
                 // чтобы его снимки сразу вошли в показ или вышли из него.
-                val sources = Triple(s.yandexToken, s.smbHost, s.smbShare)
+                val sources = listOf(s.yandexToken, s.smbHost, s.smbShare, s.ncConfigured().toString())
                 if (lastSources != null && sources != lastSources) {
                     tryOrNull { filter.apply(s) }
                     clearQueue()
@@ -581,6 +582,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         val where = when (photo.sourceId) {
             "smb" -> "Файл переедет в папку «${SmbSource.TRASH_DIR}» на сетевом хранилище"
             "yandex" -> "Файл переедет в Корзину Яндекс.Диска"
+            "nc" -> "Файл переедет в Корзину Диска"
             else -> "Файл будет удалён с устройства"
         }
         _state.value = _state.value.copy(
@@ -1683,7 +1685,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadSourceCounts() {
         viewModelScope.launch {
-            _sourceCounts.value = listOf("local", "yandex", "smb", "met", "cleveland", "hermitage", "tretyakov", "rusmuseum")
+            _sourceCounts.value = listOf("local", "yandex", "smb", "nc", "met", "cleveland", "hermitage", "tretyakov", "rusmuseum")
                 .associateWith { dao.countAllBySource(it) } + ("video" to dao.countVideos())
         }
     }
@@ -1846,11 +1848,13 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 val detail = when (source) {
                     is com.fotoframe.source.SmbSource -> source.lastError
                     is com.fotoframe.source.yandex.YandexDiskSource -> source.lastError
+                    is com.fotoframe.source.NextcloudSource -> source.lastError
                     else -> null
                 }
                 val head = when (state.sourceId) {
                     "yandex" -> "Не удалось подключиться к Яндекс.Диску."
                     "smb" -> "Не удалось подключиться. Проверьте адрес, общую папку, имя пользователя и пароль."
+                    "nc" -> "Не удалось подключиться к Диску. Проверьте адрес, имя и пароль приложения."
                     else -> "Не удалось подключиться."
                 }
                 _browse.value = state.copy(
@@ -1942,6 +1946,13 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                     report.append("\nСетевая папка: " + if (r.ok) r.describe() else (detail ?: r.error))
                 }
 
+                if (settings.ncConfigured()) {
+                    val r = indexer.index(application.sources.nextcloud, settings.ncFolder, force)
+                    all += "nc" to r
+                    val detail = application.sources.nextcloud.lastError
+                    report.append("\nДиск: " + if (r.ok) r.describe() else (detail ?: r.error))
+                }
+
                 val s = application.settingsStore.settings.first()
                 val f = filter.apply(s)
                 report.append("\n" + f.describe())
@@ -2007,7 +2018,8 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         lines += "Коллекция: $total к показу " +
             "(устройство ${dao.countBySource("local")}, " +
             "Яндекс ${dao.countBySource("yandex")}, " +
-            "сеть ${dao.countBySource("smb")})"
+            "сеть ${dao.countBySource("smb")}, " +
+            "Диск ${dao.countBySource("nc")})"
         lines += "EXIF прочитан: ${dao.countMetaDone()}, " +
             "в очереди: ${dao.countNeedingMeta(max)}, " +
             "не читается: ${dao.countMetaStuck(max)}"

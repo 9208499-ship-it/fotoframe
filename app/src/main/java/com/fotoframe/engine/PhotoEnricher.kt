@@ -413,6 +413,10 @@ class PhotoEnricher(
             // читается из первых 128 КБ по временной ссылке, как у SMB.
             "yandex" -> readYandexHeader(photo)?.let { Header(ExifInterface(ByteArrayInputStream(it)), it) }
 
+            // 1.5: Диск (Nextcloud) — так же, началом файла по запросу диапазона.
+            "nc" -> sources.nextcloud.fileUrl(photo)?.let { readHttpHeader(it) }
+                ?.let { Header(ExifInterface(ByteArrayInputStream(it)), it) }
+
             "smb" -> {
                 val bytes = if (deep) {
                     sources.smb.readHeader(photo.uri, DEEP_BYTES)
@@ -465,8 +469,10 @@ class PhotoEnricher(
      * отдаёт только запрошенный кусок; если он Range не поддержал и прислал
      * весь файл, читаем всё равно не больше лимита и закрываем поток.
      */
-    private suspend fun readYandexHeader(photo: Photo): ByteArray? {
-        val url = sources.yandex.downloadUrl(photo) ?: return null
+    private suspend fun readYandexHeader(photo: Photo): ByteArray? =
+        sources.yandex.downloadUrl(photo)?.let { readHttpHeader(it) }
+
+    private fun readHttpHeader(url: String): ByteArray? {
         val request = Request.Builder()
             .url(url)
             .header("Range", "bytes=0-${HEADER_BYTES - 1}")

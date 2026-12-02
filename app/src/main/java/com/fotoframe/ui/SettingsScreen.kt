@@ -142,6 +142,8 @@ fun SettingsScreen(
     onSmbChange: (host: String, share: String, user: String, password: String, folder: String) -> Unit,
     /** Сохранить доступ и, дождавшись записи, открыть обзор папок. */
     onSmbConnect: (host: String, share: String, user: String, password: String) -> Unit,
+    /** 1.5: Диск (Nextcloud) — сохранить вход; с [browse] = true — затем открыть обзор папок. */
+    onNcSave: (url: String, user: String, password: String, browse: Boolean) -> Unit = { _, _, _, _ -> },
     onReindex: () -> Unit,
     onReindexForce: () -> Unit,
     hiddenPhotos: List<Photo> = emptyList(),
@@ -835,6 +837,61 @@ fun SettingsScreen(
                                     onSmbChange(host, settings.smbShare, user, password, settings.smbFolder)
                                 }) {
                                     Text("Только сохранить")
+                                }
+                            }
+                        }
+                    }
+
+                    // 1.5: Диск на Nextcloud — работает и вне домашней сети
+                    SectionTitle("Диск (Nextcloud)")
+
+                    var ncUrl by remember { mutableStateOf(settings.ncUrl) }
+                    var ncUser by remember { mutableStateOf(settings.ncUser) }
+                    var ncPassword by remember { mutableStateOf(settings.ncPassword) }
+
+                    RowCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Фото с Диска — откуда угодно", color = Color.White, fontSize = 20.sp)
+                            Text(
+                                "Рамка читает фото через интернет, не только дома. Адрес — как в браузере, " +
+                                    "например disk.example.ru. Пароль — не основной, а пароль приложения: " +
+                                    "на Диске «Настройки → Безопасность → Создать пароль приложения». " +
+                                    "Берутся фото из выбранной папки и из всех папок внутри неё.",
+                                color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp
+                            )
+                            LabeledField("Адрес Диска", "disk.example.ru", ncUrl) { ncUrl = it }
+                            LabeledField("Имя пользователя", "", ncUser) { ncUser = it }
+                            LabeledField("Пароль приложения", "", ncPassword, isPassword = true) { ncPassword = it }
+                            ToggleLine(
+                                "Исходные файлы вместо превью",
+                                "Превью Диска до 2560 точек — лёгкое для сети. Исходники чётче, но тяжелее",
+                                settings.ncOriginals,
+                                titleSize = 18
+                            ) { v -> onEdit { setNcOriginals(v) } }
+                            Text(
+                                "Папка: " + settings.ncFolder.ifBlank { "весь Диск" },
+                                color = Color.White.copy(alpha = 0.7f),
+                                fontSize = 16.sp
+                            )
+                            SourceLeftovers(
+                                configured = settings.ncUrl.isNotBlank() && settings.ncUser.isNotBlank() &&
+                                    settings.ncPassword.isNotBlank(),
+                                count = sourceCounts["nc"] ?: 0,
+                                title = "Диска",
+                                onRemove = { onRemoveSource("nc") }
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Button(onClick = { onNcSave(ncUrl, ncUser, ncPassword, true) }) {
+                                    Text("Подключиться и выбрать папку")
+                                }
+                                Button(onClick = { onNcSave(ncUrl, ncUser, ncPassword, false) }) {
+                                    Text("Только сохранить")
+                                }
+                                if (settings.ncPassword.isNotBlank()) {
+                                    Button(onClick = {
+                                        ncPassword = ""
+                                        onNcSave(ncUrl, ncUser, "", false)
+                                    }) { Text("Отключить") }
                                 }
                             }
                         }
@@ -1602,8 +1659,8 @@ private fun HiddenPhotosCard(
                 if (armed) {
                     Text(
                         "Убрать ${hidden.size} файлов из хранилища? С сетевой папки они " +
-                            "переедут в «${com.fotoframe.source.SmbSource.TRASH_DIR}», с Яндекс.Диска — " +
-                            "в Корзину Диска. Снимки с самого устройства пропускаются: " +
+                            "переедут в «${com.fotoframe.source.SmbSource.TRASH_DIR}», с Яндекс.Диска и Диска — " +
+                            "в их Корзины. Снимки с самого устройства пропускаются: " +
                             "система требует подтверждать каждый отдельно, их удаляйте с кадра.",
                         color = Color(0xFFFF8A80), fontSize = 15.sp
                     )
@@ -1645,6 +1702,7 @@ private fun sourceTitle(sourceId: String): String = when (sourceId) {
     "local" -> "Устройство"
     "yandex" -> "Яндекс.Диск"
     "smb" -> "Сетевая папка"
+    "nc" -> "Диск"
     else -> sourceId
 }
 

@@ -35,6 +35,12 @@ class VideoProbe(private val context: Context, private val sources: SourceRegist
                     val url = sources.yandex.resolveVideoUri(photo)
                     r.setDataSource(url, HashMap())
                 }
+                "nc" -> {
+                    val url = sources.nextcloud.resolveVideoUri(photo)
+                    val headers = HashMap<String, String>()
+                    sources.ncAuthFor(url)?.let { headers["Authorization"] = it }
+                    r.setDataSource(url, headers)
+                }
                 else -> r.setDataSource(context, Uri.parse(photo.uri))
             }
             r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()

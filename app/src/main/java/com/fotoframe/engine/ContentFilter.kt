@@ -4,6 +4,7 @@ import com.fotoframe.data.db.FilterRow
 import com.fotoframe.data.db.PhotoDao
 import com.fotoframe.data.prefs.SlideshowSettings
 import com.fotoframe.data.prefs.enabledMuseums
+import com.fotoframe.data.prefs.ncConfigured
 
 /**
  * Что допускать к показу.
@@ -132,6 +133,7 @@ class ContentFilter(private val dao: PhotoDao) {
             add("local")
             if (!s.yandexToken.isNullOrBlank()) add("yandex")
             if (s.smbHost.isNotBlank() && s.smbShare.isNotBlank()) add("smb")
+            if (s.ncConfigured()) add("nc")
         }
     }
 

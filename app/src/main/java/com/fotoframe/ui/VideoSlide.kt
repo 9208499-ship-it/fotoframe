@@ -61,9 +61,9 @@ fun VideoSlide(
     val durationKnown by rememberUpdatedState(onDuration)
 
     val player = remember(uri) {
-        val smb = (context.applicationContext as App).sources.smb
+        val sources = (context.applicationContext as App).sources
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(RoutingDataSource.Factory(context, smb)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(RoutingDataSource.Factory(context, sources.smb, sources::ncAuthFor)))
             // Буфер для сети: после вынужденной остановки копим 8 секунд, а
             // не 2,5 — вместо «играет-стоп-играет-стоп» одна пауза и дальше
             // ровно. Впрок — до полутора минут, но не больше объёма по

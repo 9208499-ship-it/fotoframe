@@ -307,6 +307,17 @@ data class SlideshowSettings(
     /** Подпапка внутри шары. Пусто — вся шара целиком. */
     val smbFolder: String = "",
 
+    // --- 1.5: Диск на Nextcloud (WebDAV) — фото откуда угодно, не только из домашней сети ---
+    /** Адрес Диска: https://disk.example.ru или просто disk.example.ru. */
+    val ncUrl: String = "",
+    val ncUser: String = "",
+    /** Пароль приложения из настроек Диска (Безопасность), не основной пароль. */
+    val ncPassword: String = "",
+    /** Папка от корня Диска: «/Фото». Пусто — весь Диск. Подпапки обходятся всегда. */
+    val ncFolder: String = "",
+    /** Показывать исходные файлы, а не превью Диска (2560 точек). */
+    val ncOriginals: Boolean = false,
+
     // ---------- Добавлено в 1.1 ----------
 
     /**
@@ -491,6 +502,11 @@ class SettingsStore(private val context: Context) {
         val smbPassword = stringPreferencesKey("smb_password")
         val smbDomain = stringPreferencesKey("smb_domain")
         val smbFolder = stringPreferencesKey("smb_folder")
+        val ncUrl = stringPreferencesKey("nc_url")
+        val ncUser = stringPreferencesKey("nc_user")
+        val ncPassword = stringPreferencesKey("nc_password")
+        val ncFolder = stringPreferencesKey("nc_folder")
+        val ncOriginals = booleanPreferencesKey("nc_originals")
         val localFolder = stringPreferencesKey("local_folder")
         val localFolderName = stringPreferencesKey("local_folder_name")
         val captionDelaySeconds = intPreferencesKey("caption_delay_seconds")
@@ -601,6 +617,11 @@ class SettingsStore(private val context: Context) {
             smbPassword = p[Keys.smbPassword] ?: defaults.smbPassword,
             smbDomain = p[Keys.smbDomain] ?: defaults.smbDomain,
             smbFolder = p[Keys.smbFolder] ?: defaults.smbFolder,
+            ncUrl = p[Keys.ncUrl] ?: defaults.ncUrl,
+            ncUser = p[Keys.ncUser] ?: defaults.ncUser,
+            ncPassword = p[Keys.ncPassword] ?: defaults.ncPassword,
+            ncFolder = p[Keys.ncFolder] ?: defaults.ncFolder,
+            ncOriginals = p[Keys.ncOriginals] ?: defaults.ncOriginals,
             localFolder = p[Keys.localFolder] ?: defaults.localFolder,
             localFolderName = p[Keys.localFolderName] ?: defaults.localFolderName,
             captionDelaySeconds = p[Keys.captionDelaySeconds] ?: defaults.captionDelaySeconds,
@@ -709,6 +730,14 @@ class SettingsStore(private val context: Context) {
     suspend fun setYandexFolder(path: String) = edit { it[Keys.yandexFolder] = path }
 
     suspend fun setSmbFolder(path: String) = edit { it[Keys.smbFolder] = path }
+
+    suspend fun setNc(url: String, user: String, password: String) = edit {
+        it[Keys.ncUrl] = url.trim()
+        it[Keys.ncUser] = user.trim()
+        it[Keys.ncPassword] = password
+    }
+    suspend fun setNcFolder(path: String) = edit { it[Keys.ncFolder] = path }
+    suspend fun setNcOriginals(v: Boolean) = edit { it[Keys.ncOriginals] = v }
 
     suspend fun setLocalFolder(id: String, name: String) = edit {
         it[Keys.localFolder] = id
@@ -900,3 +929,7 @@ fun SlideshowSettings.sleepingAt(hour: Int): Boolean {
     if (!screenSleep || sleepFrom == sleepTo) return false
     return if (sleepFrom < sleepTo) hour in sleepFrom until sleepTo else hour >= sleepFrom || hour < sleepTo
 }
+
+/** 1.5: Диск на Nextcloud настроен — есть адрес, имя и пароль приложения. */
+fun SlideshowSettings.ncConfigured(): Boolean =
+    ncUrl.isNotBlank() && ncUser.isNotBlank() && ncPassword.isNotBlank()

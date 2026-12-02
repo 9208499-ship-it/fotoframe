@@ -281,19 +281,37 @@ class SmbDataSource(private val smb: SmbSource) : BaseDataSource(/* isNetwork = 
  * стандартным источником ExoPlayer.
  */
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
-class RoutingDataSource(context: Context, smb: SmbSource) : DataSource {
+class RoutingDataSource(
+    private val context: Context,
+    smb: SmbSource,
+    /** 1.5: заголовок входа для роликов с Диска (Nextcloud); null — адрес не Диска. */
+    private val authFor: (String) -> String? = { null }
+) : DataSource {
 
     private val fallback = DefaultDataSource.Factory(context).createDataSource()
     private val smbSource = SmbDataSource(smb)
     private var active: DataSource? = null
+    private val listeners = ArrayList<TransferListener>()
 
     override fun addTransferListener(transferListener: TransferListener) {
+        listeners += transferListener
         fallback.addTransferListener(transferListener)
         smbSource.addTransferListener(transferListener)
     }
 
     override fun open(dataSpec: DataSpec): Long {
-        val target = if (dataSpec.uri.scheme == SmbSource.STREAM_SCHEME) smbSource else fallback
+        val auth = if (dataSpec.uri.scheme?.startsWith("http") == true) authFor(dataSpec.uri.toString()) else null
+        val target = when {
+            dataSpec.uri.scheme == SmbSource.STREAM_SCHEME -> smbSource
+            // Ролик с Диска: тот же стандартный HTTP, но с логином и паролем приложения.
+            auth != null -> androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                .setDefaultRequestProperties(mapOf("Authorization" to auth))
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(30_000)
+                .createDataSource()
+                .also { ds -> listeners.forEach { ds.addTransferListener(it) } }
+            else -> fallback
+        }
         active = target
         return target.open(dataSpec)
     }
@@ -310,7 +328,11 @@ class RoutingDataSource(context: Context, smb: SmbSource) : DataSource {
         active = null
     }
 
-    class Factory(private val context: Context, private val smb: SmbSource) : DataSource.Factory {
-        override fun createDataSource(): DataSource = RoutingDataSource(context, smb)
+    class Factory(
+        private val context: Context,
+        private val smb: SmbSource,
+        private val authFor: (String) -> String? = { null }
+    ) : DataSource.Factory {
+        override fun createDataSource(): DataSource = RoutingDataSource(context, smb, authFor)
     }
 }

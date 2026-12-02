@@ -202,6 +202,7 @@ class MainActivity : ComponentActivity() {
                                     when (browseState.sourceId) {
                                         "yandex" -> store.setYandexFolder(chosen)
                                         "smb" -> store.setSmbFolder(chosen)
+                                        "nc" -> store.setNcFolder(chosen)
                                         // Корень списка — это «все снимки».
                                         "local" -> store.setLocalFolder(chosen, if (chosen.isBlank()) "" else browseState.pathName)
                                     }
@@ -393,6 +394,15 @@ class MainActivity : ComponentActivity() {
                                 // папок читал ещё старые (пустые) данные.
                                 store.setSmb(host, share, user, password, state.settings.smbFolder)
                                 vm.openBrowser("smb", "Папки на сетевом хранилище")
+                            }
+                        },
+                        onNcSave = { url, user, password, browse ->
+                            lifecycleScope.launch {
+                                // Сначала запись настроек целиком, потом подключение — как у сетевой папки.
+                                store.setNc(url, user, password)
+                                if (browse) vm.openBrowser("nc", "Папки на Диске")
+                                else status = if (password.isBlank()) "Диск отключён."
+                                else "Настройки Диска сохранены. Запустите обновление списка."
                             }
                         },
                         onYandexConnect = { token ->
@@ -755,6 +765,9 @@ class MainActivity : ComponentActivity() {
      *     --es smb_host 192.168.100.31 --es smb_share homes \
      *     --es smb_user OAA --es smb_password '…' --es smb_folder 'Photos'
      *
+     *   1.5, Диск (Nextcloud): --es nc_url disk.example.ru --es nc_user имя \
+     *     --es nc_password 'пароль приложения' --es nc_folder '/Фото'
+     *
      * На телевизоре набирать пультом адрес и пароль мучительно, а на части
      * старых моделей экранная клавиатура не всплывает вовсе. Переданные
      * значения ложатся поверх текущих; не переданные не меняются. После
@@ -763,7 +776,10 @@ class MainActivity : ComponentActivity() {
     private fun applySetupExtras(incoming: Intent?) {
         val intent = incoming ?: return
         val x = intent.extras ?: return
-        val keys = listOf("smb_host", "smb_share", "smb_user", "smb_password", "smb_folder", "yandex_token")
+        val keys = listOf(
+            "smb_host", "smb_share", "smb_user", "smb_password", "smb_folder", "yandex_token",
+            "nc_url", "nc_user", "nc_password", "nc_folder"
+        )
         if (keys.none { x.containsKey(it) }) return
         val store = (application as App).settingsStore
         lifecycleScope.launch {
@@ -778,6 +794,14 @@ class MainActivity : ComponentActivity() {
                 )
             }
             x.getString("yandex_token")?.let { store.setYandexToken(it.ifBlank { null }) }
+            if (listOf("nc_url", "nc_user", "nc_password").any { x.containsKey(it) }) {
+                store.setNc(
+                    x.getString("nc_url") ?: cur.ncUrl,
+                    x.getString("nc_user") ?: cur.ncUser,
+                    x.getString("nc_password") ?: cur.ncPassword
+                )
+            }
+            x.getString("nc_folder")?.let { store.setNcFolder(it) }
             Log.i("FotoFrame", "Настройки получены командой: " + keys.filter { x.containsKey(it) }.joinToString())
             status = "Настройки получены с компьютера. Обновляю список…"
             vm.reindex { status = it }

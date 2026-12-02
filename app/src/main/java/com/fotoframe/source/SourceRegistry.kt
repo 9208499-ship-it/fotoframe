@@ -41,6 +41,10 @@ class SourceRegistry(
     @Volatile
     private var yandexToken: String? = null
 
+    /** 1.5: адрес, имя и пароль Диска (Nextcloud) — для заголовка входа в запросах к нему. */
+    @Volatile
+    private var nc: Triple<String, String, String> = Triple("", "", "")
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
@@ -49,6 +53,12 @@ class SourceRegistry(
                 .map { it.yandexToken }
                 .distinctUntilChanged()
                 .collect { yandexToken = it }
+        }
+        scope.launch {
+            settings.settings
+                .map { Triple(it.ncUrl, it.ncUser, it.ncPassword) }
+                .distinctUntilChanged()
+                .collect { nc = it }
         }
     }
 
@@ -67,6 +77,14 @@ class SourceRegistry(
             val yandexHost = host == "yandex.ru" ||
                 host.endsWith(".yandex.ru") ||
                 host.endsWith(".yandex.net")
+
+            // 1.5: картинки, превью и EXIF с Диска (Nextcloud) — с его логином и паролем приложения.
+            if (request.header("Authorization") == null) {
+                val (u, l, pw) = nc
+                NextcloudSource.authFor(host, u, l, pw)?.let { auth ->
+                    return@addInterceptor chain.proceed(request.newBuilder().header("Authorization", auth).build())
+                }
+            }
 
             val token = yandexToken
             if (yandexHost && request.header("Authorization") == null && !token.isNullOrBlank()) {
@@ -91,6 +109,7 @@ class SourceRegistry(
     val local = LocalGallerySource(context)
     val yandex = YandexDiskSource(yandexApi, settings)
     val smb = SmbSource(context, settings)
+    val nextcloud = NextcloudSource(settings) { http }
     val met = MetMuseumSource(context, http, dao)
     val cleveland = ClevelandMuseumSource(context, http, dao)
     val hermitage = WikidataMuseumSource(context, http, dao, "hermitage", "Эрмитаж", "Государственный Эрмитаж", "Q132783")
@@ -100,10 +119,17 @@ class SourceRegistry(
     /** Российские музеи — первыми: их просили в первую очередь. */
     val museums: List<MuseumSource> = listOf(rusmuseum, tretyakov, hermitage, met, cleveland)
 
-    val all: List<MediaSource> = listOf(local, yandex, smb) + museums
+    val all: List<MediaSource> = listOf(local, yandex, smb, nextcloud) + museums
 
     fun byId(id: String): MediaSource? = all.firstOrNull { it.id == id }
 
     /** Клиент отдаётся наружу, чтобы Coil грузил картинки через тот же пул. */
     fun httpClient(): OkHttpClient = http
+
+    /** 1.5: заголовок входа на Диск для видеоплеера (он ходит в сеть мимо общего клиента). */
+    fun ncAuthFor(url: String): String? {
+        val host = runCatching { android.net.Uri.parse(url).host }.getOrNull() ?: return null
+        val (u, l, pw) = nc
+        return NextcloudSource.authFor(host, u, l, pw)
+    }
 }

@@ -345,7 +345,7 @@ interface PhotoDao {
         """
         UPDATE photos SET metaDone = 0, metaTries = 0
         WHERE metaDone = 1 AND latitude IS NULL AND isVideo = 0
-          AND sourceId IN ('local', 'yandex', 'smb')
+          AND sourceId IN ('local', 'yandex', 'smb', 'nc')
         """
     )
     suspend fun resetMetaWithoutCoords()
