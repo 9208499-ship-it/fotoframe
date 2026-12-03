@@ -105,7 +105,11 @@ object Updater {
 
     /** Скачивает APK выпуска в кэш ([progress] 0..1). */
     suspend fun download(c: Context, r: Release, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
-        val dir = File(c.cacheDir, "updates").apply { mkdirs() }
+        // Android 6: установщик не принимает файл от FileProvider, только
+        // обычный путь — и читает его сам, поэтому файл кладётся во внешнюю
+        // папку приложения, доступную ему.
+        val base = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) c.externalCacheDir ?: c.cacheDir else c.cacheDir
+        val dir = File(base, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val f = File(dir, "FotoFrame-${r.version}.apk")
         val part = File(dir, f.name + ".part")
@@ -115,7 +119,7 @@ object Updater {
         con.instanceFollowRedirects = true
         try {
             if (con.responseCode != 200) throw IllegalStateException("HTTP ${con.responseCode}")
-            val total = con.contentLengthLong.takeIf { it > 0 } ?: r.size
+            val total = con.getHeaderField("Content-Length")?.toLongOrNull()?.takeIf { it > 0 } ?: r.size
             con.inputStream.use { input ->
                 part.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024); var done = 0L; var shown = -1
@@ -141,7 +145,8 @@ object Updater {
     }
 
     fun install(a: Activity, apk: File) {
-        val uri = androidx.core.content.FileProvider.getUriForFile(a, a.packageName + ".fileprovider", apk)
+        val uri = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) Uri.fromFile(apk)
+            else androidx.core.content.FileProvider.getUriForFile(a, a.packageName + ".fileprovider", apk)
         a.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
     }

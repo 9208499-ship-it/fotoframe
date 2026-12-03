@@ -97,6 +97,8 @@ class SourceRegistry(
                 chain.proceed(request)
             }
         }
+        // 1.6: Android 6–7.0 — с добавленными корневыми сертификатами (см. OldAndroidTls).
+        .apply { com.fotoframe.engine.OldAndroidTls.trust?.let { (f, t) -> sslSocketFactory(f, t) } }
         .build()
 
     private val yandexApi: YandexApi = Retrofit.Builder()

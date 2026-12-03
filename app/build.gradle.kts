@@ -21,14 +21,16 @@ android {
 
     defaultConfig {
         applicationId = "com.fotoframe"
-        // Android 7.0. Было 8.0 из осторожности: ниже приложение никто не
+        // 1.6: Android 6.0 — для старых планшетов (Galaxy Tab S 10.5). Под него:
+        // корневые сертификаты (OldAndroidTls), установка обновления по пути файла.
+        // Раньше: Android 7.0. Было 8.0 из осторожности: ниже приложение никто не
         // проверял. Появился живой телевизор на Android 7.0 — проверяем на
         // нём. Кода, которому нужен Android 8, в приложении нет: разбор
         // времени в погоде переведён с java.time на SimpleDateFormat.
-        minSdk = 24
+        minSdk = 23
         targetSdk = 34
-        versionCode = 24
-        versionName = "1.5"
+        versionCode = 25
+        versionName = "1.6"
     }
 
     signingConfigs {

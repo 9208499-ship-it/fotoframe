@@ -59,6 +59,8 @@ class App : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // 1.6: до первого сетевого клиента — на Android 6–7.0 добавляет недостающие корневые сертификаты.
+        com.fotoframe.engine.OldAndroidTls.install(this)
         database = AppDatabase.get(this)
         settingsStore = SettingsStore(this)
         sources = SourceRegistry(this, settingsStore) { database.photoDao() }

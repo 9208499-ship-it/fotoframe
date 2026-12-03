@@ -71,7 +71,7 @@ class LocalGallerySource(private val context: Context) : MediaSource {
                 while (c.moveToNext()) {
                     val bucketId = c.getString(idCol) ?: continue
                     val name = c.getString(nameCol) ?: continue
-                    out.putIfAbsent(bucketId, Folder(bucketId, name))
+                    out.getOrPut(bucketId) { Folder(bucketId, name) }
                 }
             }
             out.values.toList()
@@ -266,14 +266,14 @@ class LocalGallerySource(private val context: Context) : MediaSource {
             // исключению. Без этой ветки любое такое удаление выглядело
             // как «нет прав», хотя дело не в разрешениях: доступ к памяти
             // на удаление чужих снимков права не даёт вовсе.
-            val recoverable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                e as? RecoverableSecurityException
+            val confirm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                (e as? RecoverableSecurityException)?.userAction?.actionIntent
             } else {
                 null
             }
 
-            if (recoverable != null) {
-                DeleteResult.NeedsConfirmation(recoverable.userAction.actionIntent)
+            if (confirm != null) {
+                DeleteResult.NeedsConfirmation(confirm)
             } else {
                 DeleteResult.Failed(
                     "Система не дала удалить файл: ${e.message ?: "нет прав"}"
