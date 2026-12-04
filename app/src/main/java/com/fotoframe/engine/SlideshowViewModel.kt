@@ -1999,13 +1999,18 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
             p.destroy()
             val ours = setOf(
                 "Slideshow", "PhotoEnricher", "SmbSource", "IndexWorker", "Video", "Music",
-                "Museum", "Weather", "Storage", "Indexer", "YandexDisk", "FotoFrame"
+                "Museum", "Weather", "Storage", "Indexer", "YandexDisk", "FotoFrame", "Nextcloud"
             )
             out.filter { line ->
                 // «09-27 12:49:19.915 W/Video(27722): …»
                 val tag = line.substringAfter(' ').substringAfter(' ').substringAfter('/').substringBefore('(').trim()
-                tag in ours || line.contains("AndroidRuntime") || line.contains("FATAL")
+                val text = line.substringAfter("): ", "").trimStart()
+                // 1.8: без строк стека («at com.…», «Caused by…» оставляем) — иначе одна ошибка сетевой
+                // папки занимала весь экран и прятала остальное
+                (tag in ours || line.contains("AndroidRuntime") || line.contains("FATAL")) &&
+                    !text.startsWith("at ") && !text.startsWith("...")
             }
+                .asReversed().distinctBy { it.substringAfter("): ", it) }.asReversed()   // повторы — один раз, последний
                 .takeLast(12)
                 .map { line ->
                     val time = line.substringAfter(' ').substringBefore('.')
