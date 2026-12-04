@@ -136,6 +136,16 @@ fun SlideshowScreen(
 
         if (slide == null) {
             EmptyState(state.message)
+            // 1.6: меню (с «Настройками») — и на пустом экране
+            state.menu?.let {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .pointerInput(state.menu) { detectTapGestures(onTap = { onMenuClose() }) }
+                )
+                ActionMenuOverlay(it, onMenuPick, Modifier.align(Alignment.Center))
+            }
             return@Box
         }
 
@@ -665,6 +675,11 @@ private fun EmptyState(message: String?) {
                     text = message,
                     color = Color.White.copy(alpha = 0.7f),
                     fontSize = 18.sp
+                )
+                androidx.compose.material3.Text(
+                    text = "Настройки: долгое нажатие на экран, кнопка «Меню» или стрелка вниз на пульте",
+                    color = Color.White.copy(alpha = 0.5f),
+                    fontSize = 15.sp
                 )
             }
         }

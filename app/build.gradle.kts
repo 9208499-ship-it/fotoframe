@@ -29,8 +29,8 @@ android {
         // времени в погоде переведён с java.time на SimpleDateFormat.
         minSdk = 23
         targetSdk = 34
-        versionCode = 25
-        versionName = "1.6"
+        versionCode = 26
+        versionName = "1.7"
     }
 
     signingConfigs {

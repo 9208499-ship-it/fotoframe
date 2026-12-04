@@ -542,8 +542,13 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
     /** Долгое нажатие OK: меню над текущим кадром. */
     fun openMenu() {
         val s = _state.value
-        val slide = s.current ?: return
         if (s.menu != null) return
+        // 1.6: показывать нечего (хранилище недоступно, папка пуста) — меню всё равно открывается,
+        // с одним пунктом «Настройки»: иначе на планшете без пульта в них было не попасть.
+        val slide = s.current ?: run {
+            _state.value = s.copy(menu = ActionMenu(listOf(MenuItem("Настройки", openSettings = true), MenuItem("Отмена")), selected = 0))
+            return
+        }
 
         val second = slide.second
         val hide = if (second != null) {
