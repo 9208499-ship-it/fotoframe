@@ -58,6 +58,8 @@ fun SlideshowScreen(
     onSwipePrev: () -> Unit = {},
     onPinchIn: () -> Unit = {},
     onPinchOut: () -> Unit = {},
+    /** 1.8: сдвиг увеличенного кадра пальцем (доли хода, как у стрелок пульта). */
+    onDragPan: (Float, Float) -> Unit = { _, _ -> },
     onLoadError: (photoId: Long) -> Unit = {},
     onLoadSuccess: (photoId: Long) -> Unit = {},
     /** Ролик доиграл. */
@@ -70,6 +72,9 @@ fun SlideshowScreen(
     videoMuted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    // pointerInput(Unit) живёт весь показ — текущий масштаб и обработчик берём через UpdatedState
+    val zoomNow = androidx.compose.runtime.rememberUpdatedState(state.zoom)
+    val onDragPanNow = androidx.compose.runtime.rememberUpdatedState(onDragPan)
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -90,14 +95,17 @@ fun SlideshowScreen(
             // листание, два — масштаб.
             .pointerInput(Unit) {
                 val swipeThreshold = SWIPE_THRESHOLD_DP.dp.toPx()
+                val slop = viewConfiguration.touchSlop
 
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
 
                     var pan = 0f
+                    var travel = 0f
                     var zoomAcc = 1f
                     var maxPointers = 1
                     var pressed = true
+                    var panned = false
 
                     while (pressed) {
                         val event = awaitPointerEvent()
@@ -116,14 +124,29 @@ fun SlideshowScreen(
                             }
                             event.changes.forEach { it.consume() }
                         } else if (maxPointers == 1) {
-                            pan += event.calculatePan().x
+                            val d = event.calculatePan()
+                            pan += d.x
+                            travel += kotlin.math.abs(d.x) + kotlin.math.abs(d.y)
+                            // 1.8: увеличенный кадр палец двигает, а не листает. Перевод пикселей в доли хода —
+                            // как в panOffset (SlideImage): от края до края кадра pan меняется на 2.
+                            val z = zoomNow.value
+                            if (z > 1.001f && (panned || travel > slop)) {
+                                panned = true
+                                onDragPanNow.value(
+                                    -d.x / (size.width * (z - 1f) / 2f),
+                                    -d.y / (size.height * (z - 1f) / 2f)
+                                )
+                            }
+                            // 1.8: движение дальше «дрожания» — это жест, а не касание: помечаем, иначе
+                            // соседний detectTapGestures считал свайп касанием и переключал паузу.
+                            if (travel > slop) event.changes.forEach { it.consume() }
                         }
 
                         pressed = event.changes.any { it.pressed }
                     }
 
-                    // Вторым пальцем это был масштаб, листать не надо.
-                    if (maxPointers == 1) {
+                    // Вторым пальцем это был масштаб, листать не надо; двигали увеличенный кадр — тоже.
+                    if (maxPointers == 1 && !panned) {
                         when {
                             pan <= -swipeThreshold -> onSwipeNext()
                             pan >= swipeThreshold -> onSwipePrev()
@@ -275,8 +298,15 @@ fun SlideshowScreen(
         // У пары подпись левого снимка стоит слева под часами, правого —
         // в своём углу: иначе дата и место относились бы непонятно к чему.
         slide.second?.let { right ->
+            // 1.8: погода справа внизу — подпись правого снимка уходит наверх, иначе они накладывались
+            val weatherBottomRight = state.weather != null &&
+                state.settings.weatherCorner == com.fotoframe.data.prefs.WeatherCorner.BOTTOM_RIGHT
             CompositionLocalProvider(LocalDensity provides scaled) {
-                SecondCaption(state, right, Modifier.align(Alignment.BottomEnd).offset(drift.first, drift.second))
+                SecondCaption(
+                    state, right,
+                    Modifier.align(if (weatherBottomRight) Alignment.TopEnd else Alignment.BottomEnd)
+                        .offset(drift.first, drift.second)
+                )
             }
         }
     }

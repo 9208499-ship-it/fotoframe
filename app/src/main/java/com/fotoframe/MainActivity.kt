@@ -457,6 +457,7 @@ class MainActivity : ComponentActivity() {
                         onSwipePrev = { if (!state.zoomed) vm.back() },
                         onPinchIn = { vm.zoomIn() },
                         onPinchOut = { vm.zoomOut() },
+                        onDragPan = { dx, dy -> vm.pan(dx, dy) },
                         onLoadError = { vm.reportLoadFailure(it) },
                         onLoadSuccess = { vm.reportLoadSuccess(it) }
                     )
