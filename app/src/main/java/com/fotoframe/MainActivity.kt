@@ -442,7 +442,7 @@ class MainActivity : ComponentActivity() {
                         // а на планшете такой кнопки нет — там его открывает
                         // долгое нажатие. Настройки внутри меню отдельным
                         // пунктом, так что путь к ним не теряется.
-                        onLongPress = { openActionMenu(armed = true) },
+                        onLongPress = { if (vm.state.value.sleeping) openSettings() else openActionMenu(armed = true) },
                         onMenuPick = { index ->
                             val item = vm.menuPick(index)
                             if (item?.openSettings == true) openSettings()
@@ -681,6 +681,13 @@ class MainActivity : ComponentActivity() {
         }
 
         val current = vm.state.value
+
+        if (current.sleeping && keyCode != KeyEvent.KEYCODE_BACK) {
+            if (isOk(keyCode) || keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_MENU) {
+                openSettings()
+            }
+            return true
+        }
 
         if (current.menu != null) {
             val repeat = (event?.repeatCount ?: 0) > 0

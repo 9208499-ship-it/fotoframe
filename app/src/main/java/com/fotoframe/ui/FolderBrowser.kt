@@ -58,7 +58,7 @@ fun FolderBrowser(
                 state.path == com.fotoframe.engine.SlideshowViewModel.SHARES_ROOT ->
                     "Общие папки хранилища — откройте нужную"
                 state.path.isBlank() -> "Корень"
-                else -> state.path
+                else -> state.pathName.ifBlank { state.path }
             },
             color = Color.White.copy(alpha = 0.55f),
             fontSize = 16.sp
@@ -79,7 +79,11 @@ fun FolderBrowser(
             FrameButton(onClick = onUp) {
                 Text(if (state.stack.isEmpty()) "Отмена" else "Наверх")
             }
-            FrameButton(onClick = onChoose, enabled = !state.loading && state.error == null) { Text("Выбрать эту папку") }
+            if (state.path != com.fotoframe.engine.SlideshowViewModel.SHARES_ROOT) {
+                FrameButton(onClick = onChoose, enabled = !state.loading && state.error == null) {
+                    Text(if (state.sourceId == "local" && state.path.isBlank()) "Все папки" else "Выбрать эту папку")
+                }
+            }
             FrameButton(onClick = onCancel) { Text("Закрыть") }
         }
 

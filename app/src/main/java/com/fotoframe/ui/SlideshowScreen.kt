@@ -166,6 +166,7 @@ fun SlideshowScreen(
         if (!state.running) return@Box
         // 1.3: ночь по расписанию экрана — чёрный экран, по желанию тусклые часы (тоже сдвигаются от выгорания)
         if (state.sleeping) {
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPress() }) })
             val drift = burnInDrift(state.settings.burnInShift)
             if (state.settings.sleepClock) SleepClock(Modifier.align(Alignment.Center).offset(drift.first * 6, drift.second * 6))
             return@Box

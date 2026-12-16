@@ -156,6 +156,7 @@ fun SettingsScreen(
 ) {
     var tab by remember { mutableStateOf(if (totalPhotos == 0) Tab.SOURCES else Tab.SHOW) }
     var source by remember { mutableStateOf("local") }
+    var firstFocusPending by remember { mutableStateOf(totalPhotos == 0) }
     val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
     val initialFocus = remember { FocusRequester() }
 
@@ -182,7 +183,12 @@ fun SettingsScreen(
                         }
                     }
                 }
-                LaunchedEffect(Unit) { if (totalPhotos == 0) initialFocus.requestFocus() }
+                LaunchedEffect(Unit) {
+                    if (firstFocusPending) {
+                        initialFocus.requestFocus()
+                        firstFocusPending = false
+                    }
+                }
             }
             when (tab) {
                 Tab.SOURCES -> {
@@ -1199,13 +1205,8 @@ private fun WeatherCard(
             )
 
             if (settings.showWeather) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        LabeledField("Город", "Санкт-Петербург", query) { query = it }
-                    }
+                LabeledField("Город", "Санкт-Петербург", query) { query = it }
+                FlowButtons {
                     FrameButton(onClick = { onSearch(query) }) { Text("Найти") }
                     FrameButton(onClick = onDetect) { Text("Определить по сети") }
                 }

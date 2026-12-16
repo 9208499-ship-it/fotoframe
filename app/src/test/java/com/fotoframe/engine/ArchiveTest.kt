@@ -31,6 +31,30 @@ class ArchiveTest {
         assertEquals(rows.filter { it.isVideo }.map { it.id }, disabled)
     }
 
+    @Test fun favoritesFilterSurvivesPageBoundaries() = runBlocking {
+        val dao = Proxy.newProxyInstance(PhotoDao::class.java.classLoader, arrayOf(PhotoDao::class.java)) { _, method, args ->
+            when (method.name) {
+                "filterRows" -> {
+                    val after = args[0] as Long
+                    val limit = args[1] as Int
+                    (after + 1..minOf(1000L, after + limit)).map {
+                        FilterRow(it, false, "local", false, 0, "a.jpg", null, 4000, 3000, 9000000)
+                    }
+                }
+                "setEnabledByIds" -> {
+                    assertEquals(true, args[1])
+                    assertTrue((args[0] as List<*>).single() in setOf(500L, 501L))
+                    Unit
+                }
+                else -> error(method.name)
+            }
+        } as PhotoDao
+        val settings = SlideshowSettings(showMode = "favorites", favorites = setOf(500, 501))
+        val outcome = ContentFilter(dao).apply(settings)
+        assertEquals(2, outcome.enabled)
+        assertEquals(998, outcome.otherMode)
+    }
+
     @Test fun selectedPhotosOnlyAndNoPrivateUrls() {
         val photo = com.fotoframe.data.db.Photo(7, "local", "42", "private", "photo.jpg",
             takenAt = 100000, firstSeenAt = 1, width = 300, height = 200)

@@ -22,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -159,6 +160,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(SlideshowState())
     val state: StateFlow<SlideshowState> = _state.asStateFlow()
 
+    private var browseJob: Job? = null
     private val _browse = MutableStateFlow(BrowseState())
     val browse: StateFlow<BrowseState> = _browse.asStateFlow()
 
@@ -362,7 +364,8 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         loop = viewModelScope.launch {
             settingsReady.await()
             val asleep = _state.value.settings.nightNow()
-            _state.value = _state.value.copy(running = true, sleeping = asleep)
+            _state.value = _state.value.copy(running = true, sleeping = asleep,
+                menu = if (asleep) null else _state.value.menu)
             if (!asleep) startWeather()
             applyMusic()
             // Вернулись в приложение — кадр на экране досматривается, а не
@@ -380,7 +383,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 // значит она и не пополняется); утром — сразу новый кадр
                 val sleepNow = s.settings.sleepingAt(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
                 if (sleepNow != s.sleeping) {
-                    _state.value = _state.value.copy(sleeping = sleepNow)
+                    _state.value = _state.value.copy(sleeping = sleepNow, menu = null)
                     if (sleepNow) {
                         fillJob?.cancel()
                         warmJob?.cancel()
@@ -788,7 +791,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         dropFromQueue(photoId)
 
         if (_state.value.current?.contains(photoId) == true) {
-            _state.value = _state.value.copy(inHistory = false)
+            _state.value = _state.value.copy(current = null, menu = null, inHistory = false, zoom = 1f)
             advance()
         }
     }
@@ -840,7 +843,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
 
             val s = _state.value
             if (s.current?.contains(photoId) == true) {
-                _state.value = s.copy(menu = null, inHistory = false)
+                _state.value = s.copy(current = null, menu = null, inHistory = false, zoom = 1f)
                 advance()
             } else {
                 _state.value = s.copy(menu = null)
@@ -1223,6 +1226,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun advance() = advanceLock.withLock {
         if (!showRunning || changingSelection || _state.value.settings.nightNow()) return@withLock
         val revision = selectionRevision
+        if (_state.value.menu != null) return@withLock
         // Отсчёт с начала попытки: даже неудачная смена не должна
         // превращать цикл в плотный перебор.
         lastAdvanceAt = System.currentTimeMillis()
@@ -1358,9 +1362,11 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
 
                 val settings = _state.value.settings
                 // (1.3: неудачный кадр отсеивается возвратом null — пробуем ещё пару раз, а не бросаем очередь)
-                val slide = buildSlide(settings, exclude = reservedIds())
-                    ?: buildSlide(settings, exclude = reservedIds())
-                    ?: buildSlide(settings, exclude = reservedIds()) ?: break
+                val reserved = reservedIds()
+                if (reserved.size >= _state.value.totalPhotos) break
+                val slide = buildSlide(settings, exclude = reserved)
+                    ?: buildSlide(settings, exclude = reserved)
+                    ?: buildSlide(settings, exclude = reserved) ?: break
                 queue.addLast(slide)
                 // Ближайшие — сразу в память, остальные лежат на диске.
                 // В фоне ждать можно дольше: два исходника с Диска по 8 МБ
@@ -1391,7 +1397,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun ensureVideosIndexed() {
         viewModelScope.launch {
-            if (dao.countVideos() > 0) return@launch
+            if (_state.value.settings.nightNow() || dao.countVideos() > 0) return@launch
             reindex { report -> Log.i(TAG, "Видео: первый обход — $report") }
         }
     }
@@ -1405,7 +1411,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         if (museumIndexing || s.nightNow()) return
         viewModelScope.launch {
             val missing = s.enabledMuseums().filter { dao.countAllBySource(it) == 0 }
-            if (missing.isEmpty()) return@launch
+            if (missing.isEmpty() || museumIndexing || _state.value.settings.showMode != "art") return@launch
             museumIndexing = true
             try {
                 // Пока грузится список, на экране остаётся прежний кадр, а если
@@ -1414,7 +1420,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 tryOrNull { filter.apply(application.settingsStore.settings.first()) }
                 clearQueue()
                 val cur = _state.value.current
-                if (cur == null || cur.photo.sourceId !in com.fotoframe.source.MUSEUM_SOURCES) advance()
+                if (_state.value.settings.showMode == "art" && (cur == null || cur.photo.sourceId !in com.fotoframe.source.MUSEUM_SOURCES)) advance()
             } finally {
                 museumIndexing = false
             }
@@ -1549,7 +1555,9 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
             picked = p
             break
         }
-        val chosen = picked ?: picker.next(settings) ?: return null
+        // При заполнении очереди нельзя брать уже занятый кадр. На коротком
+        // списке это приводило к повторной подготовке одного и того же файла.
+        val chosen = picked ?: return null
         if (!settings.acceptsSelection(chosen)) return null
         val source = application.sources.byId(chosen.sourceId) ?: return null
         // Место на устройстве — до записи, а не после отказа.
@@ -1834,7 +1842,8 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         // Выбор общей папки: сохраняем её в настройки и заходим в корень.
         if (folder.path.startsWith(SHARE_PREFIX)) {
             val shareName = folder.path.removePrefix(SHARE_PREFIX)
-            viewModelScope.launch {
+            browseJob?.cancel()
+            browseJob = viewModelScope.launch {
                 val s = application.settingsStore.settings.first()
                 application.settingsStore.setSmb(s.smbHost, shareName, s.smbUser, s.smbPassword, "")
                 _browse.value = _browse.value.copy(
@@ -1877,6 +1886,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeBrowser() {
+        browseJob?.cancel()
         _browse.value = BrowseState()
     }
 
@@ -1884,7 +1894,8 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
     fun chosenPath(): String? = _browse.value.path.takeIf { it != SHARES_ROOT }
 
     private fun loadFolders(path: String) {
-        viewModelScope.launch {
+        browseJob?.cancel()
+        browseJob = viewModelScope.launch {
             val state = _browse.value
             val source = application.sources.byId(state.sourceId)
 
@@ -1898,7 +1909,8 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
             // не подходит.
             if (state.sourceId == "smb" && path == SHARES_ROOT) {
                 val smb = application.sources.smb
-                val shares = smb.listShares()
+                val shares = tryOrNull { smb.listShares() }.orEmpty()
+                ensureActive()
                 _browse.value = _browse.value.copy(
                     loading = false,
                     entries = shares.map { Folder(path = SHARE_PREFIX + it, name = it) },
@@ -1930,6 +1942,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                     "nc" -> "Не удалось подключиться к Диску. Проверьте адрес, имя и пароль приложения."
                     else -> "Не удалось подключиться."
                 }
+                ensureActive()
                 _browse.value = state.copy(
                     loading = false,
                     error = head + (detail?.let { "\n\n" + it } ?: "")
@@ -1947,6 +1960,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 failure = "Ошибка чтения: ${e.message}"
                 emptyList()
             }
+            ensureActive()
             _browse.value = _browse.value.copy(
                 loading = false,
                 entries = folders,
@@ -1994,7 +2008,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 // В режиме картин «обновить список» — это про музеи.
                 if (settings.showMode == "art") {
                     report.append(indexMuseums(settings, force))
-                    val f = filter.apply(settings)
+                    val f = filter.apply(application.settingsStore.settings.first())
                     report.append("\nК показу допущено ${f.enabled}")
                     onDone(report.toString().trim())
                     clearQueue()
