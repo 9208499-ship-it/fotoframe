@@ -15,6 +15,8 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.exifinterface.media.ExifInterface
 import com.fotoframe.App
+import com.fotoframe.data.prefs.sleepingAt
+import kotlinx.coroutines.flow.first
 import com.fotoframe.data.db.Photo
 import com.fotoframe.data.db.PhotoDao
 import com.fotoframe.source.SourceRegistry
@@ -85,6 +87,12 @@ class PhotoEnricher(
      * @param onStage вызывается после каждого этапа для показа прогресса.
      */
     suspend fun enrichAll(onStage: suspend () -> Unit = {}) {
+        suspend fun night(): Boolean {
+            val app = context.applicationContext as App
+            return app.settingsStore.settings.first().sleepingAt(
+                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            )
+        }
         if (!gate.tryLock()) {
             Log.i(TAG, "Дообработка уже идёт — пропускаем повторный запуск")
             return
@@ -99,6 +107,7 @@ class PhotoEnricher(
             // не читается вообще ничего, хранилище, скорее всего, лежит.
             var barren = 0
             while (true) {
+                if (night()) return
                 val p = readMetadata(200)
                 if (p.touched == 0) break
                 if (p.done > 0) {
@@ -112,11 +121,12 @@ class PhotoEnricher(
 
             // Места: сбой геокодера почти всегда общий (нет сети), поэтому
             // здесь достаточно первого пустого результата.
-            while (resolvePlaces(40) > 0) { /* дальше */ }
+            while (!night() && resolvePlaces(40) > 0) { /* дальше */ }
             onStage()
 
             barren = 0
             while (true) {
+                if (night()) return
                 val p = detectFaces(60)
                 if (p.touched == 0) break
                 if (p.done > 0) barren = 0

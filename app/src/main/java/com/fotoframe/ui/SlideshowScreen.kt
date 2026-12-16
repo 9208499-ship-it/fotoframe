@@ -155,6 +155,14 @@ fun SlideshowScreen(
                 }
             }
     ) {
+        if (!state.running) return@Box
+        // 1.3: ночь по расписанию экрана — чёрный экран, по желанию тусклые часы (тоже сдвигаются от выгорания)
+        if (state.sleeping) {
+            val drift = burnInDrift(state.settings.burnInShift)
+            if (state.settings.sleepClock) SleepClock(Modifier.align(Alignment.Center).offset(drift.first * 6, drift.second * 6))
+            return@Box
+        }
+
         val slide = state.current
 
         if (slide == null) {
@@ -200,7 +208,7 @@ fun SlideshowScreen(
                 // звука — иначе на полсекунды звучали бы два ролика сразу.
                 VideoSlide(
                     uri = target.displayUrl,
-                    paused = !isCurrent || state.paused,
+                    paused = !isCurrent || state.paused || state.menu != null,
                     muted = videoMuted || !isCurrent,
                     onEnded = { onVideoEnded(target.photo.id) },
                     onError = { unsupported -> onVideoError(target.photo.id, unsupported) },
@@ -286,13 +294,6 @@ fun SlideshowScreen(
                     }
             )
             ActionMenuOverlay(it, onMenuPick, Modifier.align(Alignment.Center))
-        }
-
-        // 1.3: ночь по расписанию экрана — чёрный экран, по желанию тусклые часы (тоже сдвигаются от выгорания)
-        if (state.sleeping) {
-            Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) { detectTapGestures { } })
-            if (state.settings.sleepClock) SleepClock(Modifier.align(Alignment.Center).offset(drift.first * 6, drift.second * 6))
-            return@Box
         }
 
         // У пары подпись левого снимка стоит слева под часами, правого —

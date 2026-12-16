@@ -105,6 +105,7 @@ data class SlideshowState(
     val weather: Weather? = null,
 
     /** 1.3: рамка спит по расписанию экрана — чёрный экран или тусклые часы, ни показа, ни загрузок. */
+    val running: Boolean = false,
     val sleeping: Boolean = false
 ) {
     val zoomed: Boolean get() = zoom > 1.01f
@@ -173,7 +174,12 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
      * вперёд не упиралась в сеть.
      */
     private val queue = ArrayDeque<Slide>()
+    private val lowMemory = (app.getSystemService(android.content.Context.ACTIVITY_SERVICE)
+        as android.app.ActivityManager).let { it.isLowRamDevice || it.memoryClass <= 128 }
+    private val memoryAhead = if (lowMemory) 1 else MEMORY_AHEAD
+    private val queueDepth = if (lowMemory) 2 else PREFETCH_DEPTH
     private var fillJob: Job? = null
+    private var warmJob: Job? = null
 
     /** Ручное обновление уже идёт — повторное нажатие не запускает второе. */
     private var indexing = false
@@ -305,9 +311,12 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
      * настроек, запуске, возврате в приложение и раз в минуту из цикла
      * показа — ради ночного режима.
      */
+    private fun SlideshowSettings.nightNow() =
+        sleepingAt(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
+
     private fun applyMusic(s: SlideshowSettings = _state.value.settings) {
         val allowed = settingsReady.isCompleted &&
-            showRunning &&
+            showRunning && !s.nightNow() &&
             s.showMode != "video" &&
             (!inScreensaver || s.musicInScreensaver)
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
@@ -337,14 +346,16 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         inScreensaver = screensaver
         showRunning = true
         if (_state.value.current == null) startedAt = System.currentTimeMillis()
-        startWeather()
         if (loop?.isActive == true) { applyMusic(); return }
         loop = viewModelScope.launch {
             settingsReady.await()
+            val asleep = _state.value.settings.nightNow()
+            _state.value = _state.value.copy(running = true, sleeping = asleep)
+            if (!asleep) startWeather()
             applyMusic()
             // Вернулись в приложение — кадр на экране досматривается, а не
             // сменяется в ту же секунду.
-            if (_state.value.current == null) advance() else lastAdvanceAt = System.currentTimeMillis()
+            if (!asleep && _state.value.current == null) advance() else lastAdvanceAt = System.currentTimeMillis()
             var musicCheckedAt = System.currentTimeMillis()
             while (true) {
                 // Ночной режим музыки: раз в минуту сверить громкость с часами.
@@ -358,8 +369,18 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 val sleepNow = s.settings.sleepingAt(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
                 if (sleepNow != s.sleeping) {
                     _state.value = _state.value.copy(sleeping = sleepNow)
-                    if (sleepNow) { Log.i(TAG, "Расписание: рамка спит"); music.stop() }
-                    else { Log.i(TAG, "Расписание: утро"); applyMusic(); advance(); continue }
+                    if (sleepNow) {
+                        fillJob?.cancel()
+                        warmJob?.cancel()
+                        weatherJob?.cancel()
+                        music.stop()
+                    } else {
+                        startWeather()
+                        if (s.settings.showMode == "art") ensureMuseumsIndexed(s.settings)
+                        applyMusic()
+                        advance()
+                        continue
+                    }
                 }
                 if (sleepNow) {
                     lastAdvanceAt = System.currentTimeMillis()
@@ -404,6 +425,9 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stop() {
         showRunning = false
+        _state.value = _state.value.copy(running = false)
+        weatherJob?.cancel()
+        warmJob?.cancel()
         loop?.cancel()
         loop = null
         fillJob?.cancel()
@@ -832,6 +856,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun startWeather() {
         weatherJob?.cancel()
+        if (!showRunning || _state.value.settings.nightNow()) return
         weatherJob = viewModelScope.launch {
             while (true) {
                 val s = application.settingsStore.settings.first()
@@ -1168,6 +1193,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun advance() = advanceLock.withLock {
+        if (!showRunning || _state.value.settings.nightNow()) return@withLock
         // Отсчёт с начала попытки: даже неудачная смена не должна
         // превращать цикл в плотный перебор.
         lastAdvanceAt = System.currentTimeMillis()
@@ -1269,8 +1295,10 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         // Очередь сдвинулась: ближайшие кадры раскодировать сейчас, пока
         // идёт показ, а не в момент смены. Уже готовые берутся из памяти
         // мгновенно.
-        queue.take(MEMORY_AHEAD).forEach { next ->
-            viewModelScope.launch { warmToMemory(next, WARM_BACKGROUND_MS) }
+        warmJob?.cancel()
+        val upcoming = queue.take(memoryAhead)
+        warmJob = viewModelScope.launch {
+            for (next in upcoming) warmToMemory(next, WARM_BACKGROUND_MS)
         }
     }
 
@@ -1279,17 +1307,17 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
      * при уже идущем — ничего не делает.
      */
     private fun ensureQueue() {
-        if (fillJob?.isActive == true) return
+        if (!showRunning || _state.value.settings.nightNow() || fillJob?.isActive == true) return
         fillJob = viewModelScope.launch {
             settingsReady.await()
-            while (queue.size < PREFETCH_DEPTH) {
+            while (queue.size < queueDepth) {
                 // Наполнение постепенное. Первый запасной кадр нужен срочно —
                 // он и есть следующий показ. Остальные могут подождать:
                 // скачать и разобрать пять файлов подряд сразу после запуска
                 // значит занять сеть и процессор ровно в те секунды, когда
                 // идёт первый показ и первый наезд.
                 if (queue.isNotEmpty()) {
-                    delay(if (queue.size < MEMORY_AHEAD) FILL_GAP_SOON_MS else FILL_GAP_LATER_MS)
+                    delay(if (queue.size < memoryAhead) FILL_GAP_SOON_MS else FILL_GAP_LATER_MS)
                 }
 
                 val settings = _state.value.settings
@@ -1301,13 +1329,14 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 // Ближайшие — сразу в память, остальные лежат на диске.
                 // В фоне ждать можно дольше: два исходника с Диска по 8 МБ
                 // за пять секунд на медленной сети не успевали.
-                if (queue.indexOf(slide) < MEMORY_AHEAD) warmToMemory(slide, WARM_BACKGROUND_MS)
+                if (queue.indexOf(slide) < memoryAhead) warmToMemory(slide, WARM_BACKGROUND_MS)
             }
         }
     }
 
     private fun clearQueue() {
         fillJob?.cancel()
+        warmJob?.cancel()
         queue.clear()
         if (loop?.isActive == true) ensureQueue()
     }
@@ -1337,7 +1366,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
     private fun ensureMuseumsIndexed(s: com.fotoframe.data.prefs.SlideshowSettings) {
         // Сборщик настроек и старт показа могут позвать это почти разом —
         // второй обход поверх первого только мешал бы.
-        if (museumIndexing) return
+        if (museumIndexing || s.nightNow()) return
         viewModelScope.launch {
             val missing = s.enabledMuseums().filter { dao.countAllBySource(it) == 0 }
             if (missing.isEmpty()) return@launch
@@ -1730,6 +1759,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val s = application.settingsStore.settings.first()
             val r = filter.apply(s)
+            clearQueue()
             onDone(r.describe())
         }
     }
@@ -1897,7 +1927,8 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
     fun reindexIfStale(maxAgeMs: Long, onDone: (String) -> Unit = {}) {
         viewModelScope.launch {
             // 1.4: «только вручную» — и при запуске тоже не обходим
-            if (application.settingsStore.settings.first().indexEveryHours == 0) return@launch
+            val settings = application.settingsStore.settings.first()
+            if (settings.indexEveryHours == 0 || settings.nightNow()) return@launch
             val last = application.settingsStore.lastIndexAt()
             if (System.currentTimeMillis() - last >= maxAgeMs) reindex(onDone = onDone)
         }

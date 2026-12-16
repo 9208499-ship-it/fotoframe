@@ -96,7 +96,7 @@ fun VideoSlide(
     // Wi-Fi в режиме низкой задержки, пока идёт ролик: иначе адаптер между
     // пакетами засыпает и просыпается раз в ~100 мс, и каждый запрос к NAS
     // ждёт этого пробуждения. На планшете чтение падало до 0,7 МБ/с.
-    DisposableEffect(uri) {
+    DisposableEffect(uri, paused) {
         val wifi = context.applicationContext.getSystemService(android.content.Context.WIFI_SERVICE)
             as? android.net.wifi.WifiManager
         val mode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -105,7 +105,7 @@ fun VideoSlide(
             @Suppress("DEPRECATION")
             android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
         }
-        val lock = runCatching { wifi?.createWifiLock(mode, "fotoframe:video")?.apply { setReferenceCounted(false); acquire() } }.getOrNull()
+        val lock = if (paused || uri.startsWith("content:") || uri.startsWith("file:")) null else runCatching { wifi?.createWifiLock(mode, "fotoframe:video")?.apply { setReferenceCounted(false); acquire() } }.getOrNull()
         onDispose { runCatching { lock?.release() } }
     }
 

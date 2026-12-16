@@ -379,8 +379,8 @@ interface PhotoDao {
     // ---------- Фильтр содержимого ----------
 
     /** Всё, что нужно фильтру, без тяжёлых полей. Решение принимает ContentFilter. */
-    @Query("SELECT id, enabled, sourceId, isVideo, durationMs, displayName, albumName, width, height, sizeBytes FROM photos")
-    suspend fun filterRows(): List<FilterRow>
+    @Query("SELECT id, enabled, sourceId, isVideo, durationMs, displayName, albumName, width, height, sizeBytes FROM photos WHERE id > :afterId ORDER BY id LIMIT :limit")
+    suspend fun filterRows(afterId: Long, limit: Int): List<FilterRow>
 
     @Query("UPDATE photos SET enabled = :enabled WHERE id IN (:ids)")
     suspend fun setEnabledByIds(ids: List<Long>, enabled: Boolean)

@@ -47,14 +47,16 @@ class Indexer(
     private val settings: SettingsStore
 ) {
 
-    suspend fun index(source: MediaSource, root: String, force: Boolean = false): Result {
+    suspend fun index(source: MediaSource, root: String, force: Boolean = false): Result =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { scanSource(source, root, force) }
+
+    private suspend fun scanSource(source: MediaSource, root: String, force: Boolean): Result {
         if (!source.isReady()) {
             return Result(added = 0, skipped = 0, error = "Источник не готов: ${source.title}")
         }
 
         val now = System.currentTimeMillis()
         val rootChanged = settings.indexedRoot(source.id).let { it != null && it != root }
-        val known = dao.knownRemoteIds(source.id).toHashSet()
         // Ссылки на превью: если источник стал отдавать другой размер,
         // старые записи получают новую ссылку без переиндексации.
         val thumbs = HashMap<String, String?>()
@@ -62,6 +64,7 @@ class Indexer(
         // Записи, у которых ещё нет настоящей даты съёмки: если источник
         // теперь её знает — дописываем, не переиндексируя.
         val needDate = dao.remoteIdsWithoutExactDate(source.id).toHashSet()
+        val known = thumbs.keys
         val seen = HashSet<String>(known.size)
         var added = 0
         var skipped = 0
@@ -102,7 +105,7 @@ class Indexer(
                 }
 
                 for (item in batch) {
-                    if (item.remoteId in known && thumbs.containsKey(item.remoteId) &&
+                    if (item.remoteId in known &&
                         thumbs[item.remoteId] != item.thumbnailUrl
                     ) {
                         dao.setThumbnail(source.id, item.remoteId, item.thumbnailUrl)
@@ -136,6 +139,7 @@ class Indexer(
 
             Result(added = added, skipped = skipped, removed = removed, note = note)
         } catch (e: Exception) {
+            e.rethrowIfCancelled()
             Log.e(TAG, "Ошибка обхода ${source.id}", e)
             Result(added = added, skipped = skipped, error = e.message ?: "неизвестная ошибка")
         }
@@ -275,7 +279,7 @@ class IndexWorker(
 
             // Новые записи входят в индекс допущенными; фильтр надо применить,
             // иначе до ручного обновления на экран попадали бы и скриншоты.
-            tryOrNull { ContentFilter(dao).apply(current) }
+            tryOrNull { ContentFilter(dao).apply(settings.settings.first()) }
             settings.setLastIndex(System.currentTimeMillis(), "сам, " + Indexer.summary(all))
         } else {
             Log.i(TAG, if (every == 0) "Обход пропущен: автообновление выключено" else "Обход пропущен: ещё не время")

@@ -1,5 +1,9 @@
 package com.fotoframe.engine
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.fotoframe.data.db.FilterRow
 import com.fotoframe.data.db.PhotoDao
 import com.fotoframe.data.prefs.SlideshowSettings
@@ -51,8 +55,12 @@ class ContentFilter(private val dao: PhotoDao) {
         }
     }
 
-    suspend fun apply(s: SlideshowSettings): Outcome {
-        val rows = dao.filterRows()
+    // Ручное и фоновое обновления не должны чередовать страницы разных фильтров.
+    suspend fun apply(s: SlideshowSettings): Outcome = filterLock.withLock {
+        withContext(Dispatchers.Default) { applyPages(s) }
+    }
+
+    private suspend fun applyPages(s: SlideshowSettings): Outcome {
         val minPixels = (s.minMegapixels * 1_000_000).toLong()
         val minBytes = s.minFileSizeKb * 1024L
 
@@ -62,58 +70,64 @@ class ContentFilter(private val dao: PhotoDao) {
         // не загружались и давали пропуски и чёрные паузы.
         val active = activeSources(s)
 
-        val enable = ArrayList<Long>()
-        val disable = ArrayList<Long>()
         var okTotal = 0
         var badTotal = 0
         var otherMode = 0
         var inactive = 0
         val byReason = HashMap<String, Int>()
-        for (r in rows) {
-            // Картины фильтр содержимого не касается: он про скриншоты,
-            // мелкие файлы и служебные папки — у музея таких нет, а размеров
-            // до первого показа неизвестно.
-            val museum = r.sourceId in com.fotoframe.source.MUSEUM_SOURCES
-            // Ролики — только в режиме «Видео», снимки — только вне его.
-            // Фильтр содержимого (разрешение, размер, скриншоты) — про
-            // снимки, к роликам не применяется.
-            val video = s.showMode == "video"
-            // Длительность 0 — ещё не известна: такой ролик допускается,
-            // её узнают перед показом.
-            val tooShort = r.durationMs in 1 until s.minVideoSeconds * 1000L
-            val artMode = s.showMode == "art"
-            val reason: String? = when {
-                // Картины в режиме фото и снимки в режиме картин — не отсев, а другой режим.
-                museum != artMode -> MODE
-                r.sourceId !in active -> INACTIVE
-                museum -> null
-                video -> when {
-                    !r.isVideo -> MODE
-                    tooShort -> "короткие ролики"
-                    else -> null
+        var afterId = 0L
+        while (true) {
+            val rows = dao.filterRows(afterId, CHUNK)
+            if (rows.isEmpty()) break
+            val enable = ArrayList<Long>()
+            val disable = ArrayList<Long>()
+            for (r in rows) {
+                // Картины фильтр содержимого не касается: он про скриншоты,
+                // мелкие файлы и служебные папки — у музея таких нет, а размеров
+                // до первого показа неизвестно.
+                val museum = r.sourceId in com.fotoframe.source.MUSEUM_SOURCES
+                // Ролики — только в режиме «Видео», снимки — только вне его.
+                // Фильтр содержимого (разрешение, размер, скриншоты) — про
+                // снимки, к роликам не применяется.
+                val video = s.showMode == "video"
+                // Длительность 0 — ещё не известна: такой ролик допускается,
+                // её узнают перед показом.
+                val tooShort = r.durationMs in 1 until s.minVideoSeconds * 1000L
+                val artMode = s.showMode == "art"
+                val reason: String? = when {
+                    // Картины в режиме фото и снимки в режиме картин — не отсев, а другой режим.
+                    museum != artMode -> MODE
+                    r.sourceId !in active -> INACTIVE
+                    museum -> null
+                    video -> when {
+                        !r.isVideo -> MODE
+                        tooShort -> "короткие ролики"
+                        else -> null
+                    }
+                    r.isVideo -> MODE
+                    else -> rejectReason(r, s, minPixels, minBytes)
                 }
-                r.isVideo -> MODE
-                else -> rejectReason(r, s, minPixels, minBytes)
+                val ok = reason == null
+                when (reason) {
+                    null -> {}
+                    MODE -> otherMode++
+                    INACTIVE -> inactive++
+                    else -> byReason[reason] = (byReason[reason] ?: 0) + 1
+                }
+                // Пишем в базу только то, что меняется. Раньше при каждом
+                // пересчёте переписывались все записи — на 190 тысячах снимков
+                // это секунды работы с диском при каждой смене режима.
+                if (ok) okTotal++ else badTotal++
+                if (ok != r.enabled) {
+                    if (ok) enable += r.id else disable += r.id
+                }
             }
-            val ok = reason == null
-            when (reason) {
-                null -> {}
-                MODE -> otherMode++
-                INACTIVE -> inactive++
-                else -> byReason[reason] = (byReason[reason] ?: 0) + 1
-            }
-            // Пишем в базу только то, что меняется. Раньше при каждом
-            // пересчёте переписывались все записи — на 190 тысячах снимков
-            // это секунды работы с диском при каждой смене режима.
-            if (ok) okTotal++ else badTotal++
-            if (ok != r.enabled) {
-                if (ok) enable += r.id else disable += r.id
-            }
-        }
 
-        // По 500 за раз: у SQLite ограничение на число параметров в запросе.
-        enable.chunked(CHUNK).forEach { dao.setEnabledByIds(it, true) }
-        disable.chunked(CHUNK).forEach { dao.setEnabledByIds(it, false) }
+            if (enable.isNotEmpty()) dao.setEnabledByIds(enable, true)
+            if (disable.isNotEmpty()) dao.setEnabledByIds(disable, false)
+            afterId = rows.last().id
+            if (rows.size < CHUNK) break
+        }
 
         return Outcome(
             enabled = okTotal,
@@ -163,6 +177,7 @@ class ContentFilter(private val dao: PhotoDao) {
     }
 
     private companion object {
+        val filterLock = Mutex()
         const val CHUNK = 500
         const val MODE = "\u0000mode"
         const val INACTIVE = "\u0000inactive"
