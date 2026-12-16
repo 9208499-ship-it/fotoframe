@@ -747,8 +747,8 @@ class SettingsStore(private val context: Context) {
     suspend fun setTextScale(v: Float) = edit { it[Keys.textScale] = v.coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX) }
     suspend fun setMusicInScreensaver(v: Boolean) = edit { it[Keys.musicInScreensaver] = v }
     suspend fun setMusicNight(v: Boolean) = edit { it[Keys.musicNight] = v }
-    suspend fun setMusicNightFrom(h: Int) = edit { it[Keys.musicNightFrom] = Math.floorMod(h, 24) }
-    suspend fun setMusicNightTo(h: Int) = edit { it[Keys.musicNightTo] = Math.floorMod(h, 24) }
+    suspend fun setMusicNightFrom(h: Int) = edit { it[Keys.musicNightFrom] = h.mod(24) }
+    suspend fun setMusicNightTo(h: Int) = edit { it[Keys.musicNightTo] = h.mod(24) }
     suspend fun setMusicNightVolume(v: Int) = edit { it[Keys.musicNightVolume] = v.coerceIn(0, 100) }
     suspend fun setSettingsPin(v: String) = edit { it[Keys.settingsPin] = v.filter { c -> c.isDigit() }.take(8) }
     suspend fun setAutostart(v: Boolean) = edit { it[Keys.autostart] = v }
@@ -757,8 +757,8 @@ class SettingsStore(private val context: Context) {
     suspend fun setMemoriesShare(v: Int) = edit { it[Keys.memoriesShare] = v.coerceIn(0, 50) }
     suspend fun setMemoriesWindowDays(v: Int) = edit { it[Keys.memoriesWindowDays] = v.coerceIn(0, 14) }
     suspend fun setScreenSleep(v: Boolean) = edit { it[Keys.screenSleep] = v }
-    suspend fun setSleepFrom(h: Int) = edit { it[Keys.sleepFrom] = Math.floorMod(h, 24) }
-    suspend fun setSleepTo(h: Int) = edit { it[Keys.sleepTo] = Math.floorMod(h, 24) }
+    suspend fun setSleepFrom(h: Int) = edit { it[Keys.sleepFrom] = h.mod(24) }
+    suspend fun setSleepTo(h: Int) = edit { it[Keys.sleepTo] = h.mod(24) }
     suspend fun setSleepClock(v: Boolean) = edit { it[Keys.sleepClock] = v }
     suspend fun setFramePhotos(v: FrameStyle) = edit { it[Keys.framePhotos] = v.name }
     suspend fun setMatPhotos(v: Boolean) = edit { it[Keys.matPhotos] = v }
@@ -809,13 +809,6 @@ class SettingsStore(private val context: Context) {
 
     // ---------- Перенос настроек ----------
 
-    /**
-     * Все настройки одной строкой JSON — для переноса на другое устройство.
-     * Без перечисления полей: берутся все ключи хранилища как есть, с их
-     * типами, так что добавленная позже настройка переносится сама.
-     * Внутри — и пароль от NAS, и токены: это полный снимок, хранить его
-     * стоит там, где он доступен только вам.
-     */
     suspend fun exportJson(): String {
         val p = context.dataStore.data.first()
         val arr = kotlinx.serialization.json.buildJsonArray {
@@ -829,6 +822,7 @@ class SettingsStore(private val context: Context) {
                     is String -> "string"
                     else -> continue
                 }
+                if (!PortableSettings.accepts(key.name, type)) continue
                 add(kotlinx.serialization.json.buildJsonObject {
                     put("k", kotlinx.serialization.json.JsonPrimitive(key.name))
                     put("t", kotlinx.serialization.json.JsonPrimitive(type))
@@ -866,13 +860,12 @@ class SettingsStore(private val context: Context) {
                 fun s(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content
                 val name = s("k") ?: continue
                 val v = s("v") ?: continue
-                // Отметки обходов и выбранные корни индекса — не настройки.
-                if (name.startsWith("last_index") || name.startsWith("indexed_root_")) continue
+                if (!PortableSettings.accepts(name, s("t"))) continue
                 when (s("t")) {
                     "bool" -> prefs[booleanPreferencesKey(name)] = v.toBoolean()
                     "int" -> prefs[intPreferencesKey(name)] = v.toIntOrNull() ?: continue
                     "long" -> prefs[androidx.datastore.preferences.core.longPreferencesKey(name)] = v.toLongOrNull() ?: continue
-                    "float" -> prefs[floatPreferencesKey(name)] = v.toFloatOrNull() ?: continue
+                    "float" -> prefs[floatPreferencesKey(name)] = v.toFloatOrNull()?.takeIf { it.isFinite() } ?: continue
                     "double" -> prefs[androidx.datastore.preferences.core.doublePreferencesKey(name)] = v.toDoubleOrNull() ?: continue
                     "string" -> prefs[stringPreferencesKey(name)] = v
                     else -> continue

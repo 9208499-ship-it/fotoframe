@@ -74,6 +74,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".SetupActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:excludeFromRecents="true" />
+
         <!-- Автозапуск после включения. Сам решает по настройке, запускать ли. -->
         <receiver
             android:name=".BootReceiver"

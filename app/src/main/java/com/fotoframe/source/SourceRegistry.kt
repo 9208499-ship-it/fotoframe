@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -81,13 +82,13 @@ class SourceRegistry(
             // 1.5: картинки, превью и EXIF с Диска (Nextcloud) — с его логином и паролем приложения.
             if (request.header("Authorization") == null) {
                 val (u, l, pw) = nc
-                NextcloudSource.authFor(host, u, l, pw)?.let { auth ->
+                NextcloudSource.authFor(request.url, u, l, pw)?.let { auth ->
                     return@addInterceptor chain.proceed(request.newBuilder().header("Authorization", auth).build())
                 }
             }
 
             val token = yandexToken
-            if (yandexHost && request.header("Authorization") == null && !token.isNullOrBlank()) {
+            if (request.url.isHttps && yandexHost && request.header("Authorization") == null && !token.isNullOrBlank()) {
                 chain.proceed(
                     request.newBuilder()
                         .header("Authorization", YandexApi.auth(token))
@@ -130,8 +131,8 @@ class SourceRegistry(
 
     /** 1.5: заголовок входа на Диск для видеоплеера (он ходит в сеть мимо общего клиента). */
     fun ncAuthFor(url: String): String? {
-        val host = runCatching { android.net.Uri.parse(url).host }.getOrNull() ?: return null
+        val target = url.toHttpUrlOrNull() ?: return null
         val (u, l, pw) = nc
-        return NextcloudSource.authFor(host, u, l, pw)
+        return NextcloudSource.authFor(target, u, l, pw)
     }
 }

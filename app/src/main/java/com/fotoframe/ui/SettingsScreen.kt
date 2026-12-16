@@ -325,10 +325,8 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Перенос настроек", color = Color.White, fontSize = 20.sp)
                     Text(
-                        "Все настройки одним файлом — на другую приставку или планшет. На " +
-                            "хранилище файл кладётся в папку «_Фоторамка» в корне общей папки; " +
-                            "на новом устройстве достаточно ввести адрес и пароль NAS и нажать " +
-                            "«Загрузить». В файле есть пароль и токены — он для вашей сети.",
+                        "Переносятся настройки показа, звука и оформления. Подключения, ПИН и личные данные остаются на устройстве. " +
+                            "На сетевом диске файл лежит в папке «_Фоторамка».",
                         color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -745,7 +743,7 @@ fun SettingsScreen(
                                     "Рамка запросит только чтение файлов.",
                                 color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp
                             )
-                            LabeledField("Токен", "y0_...", token) { token = it }
+                            LabeledField("Токен", "y0_...", token, isPassword = true) { token = it }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)

@@ -143,7 +143,7 @@ fun VideoSlide(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                Log.w("Video", "Видео: ${error.errorCodeName} — ${error.message} («$title», $uri)")
+                Log.w("Video", "Видео: ${error.errorCodeName}")
                 // Формат, который этот плеер на этом устройстве не откроет
                 // никогда, — не сетевая заминка, повторять бессмысленно.
                 val unsupported = error.errorCode in setOf(

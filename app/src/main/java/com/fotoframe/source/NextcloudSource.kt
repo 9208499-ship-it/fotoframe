@@ -379,10 +379,13 @@ class NextcloudSource(
          * Заголовок входа для запроса к Диску — его подставляют общий HTTP-клиент (картинки, EXIF)
          * и видеоплеер. Чужим адресам ничего не добавляется.
          */
-        fun authFor(host: String, url: String, user: String, password: String): String? {
+        fun authFor(target: HttpUrl, url: String, user: String, password: String): String? {
             if (user.isBlank() || password.isBlank()) return null
             val base = normalizeUrl(url) ?: return null
-            return if (base.host.equals(host, ignoreCase = true)) Credentials.basic(user.trim(), password, Charsets.UTF_8) else null
+            if (base.scheme != target.scheme || base.host != target.host || base.port != target.port) return null
+            val root = base.encodedPath.trimEnd('/') + "/"
+            if (!target.encodedPath.startsWith(root)) return null
+            return Credentials.basic(user.trim(), password, Charsets.UTF_8)
         }
     }
 }
