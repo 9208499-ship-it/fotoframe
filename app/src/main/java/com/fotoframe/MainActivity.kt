@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
 
     /** Открыть настройки — через ПИН-код, если он задан. */
     private fun openSettings() {
+        if (!vm.state.value.settingsLoaded) return
         if (vm.state.value.settings.settingsPin.isBlank()) showSettings = true else pinAsk = true
     }
     private var status by mutableStateOf<String?>(null)
@@ -112,17 +113,10 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
-        // Смотрим на фактическое состояние, а не на ответ диалога: на
-        // Android 14 «выбранные фото» приходят другим разрешением.
         if (LocalGallerySource.hasMediaPermission(this)) {
-            // Разрешение только что выдано — локальную коллекцию ещё не
-            // видели, здесь обход нужен без оглядки на давность.
-            vm.reindex { status = it }
+            vm.openBrowser("local", "Папки на устройстве и флешке")
         } else {
-            // Отказ — не повод оставлять Яндекс.Диск и сетевую папку без
-            // обновления: раньше без доступа к памяти рамка вообще не
-            // обходила источники при запуске.
-            vm.reindexIfStale(STARTUP_REINDEX_AFTER_MS) { status = it }
+            status = "Нет доступа к фото. Разрешите его в настройках Android или подключите облако."
         }
     }
 
@@ -164,8 +158,7 @@ class MainActivity : ComponentActivity() {
                         vm.loadHidden()
                         vm.loadSourceCounts()
                     }
-                    // При входе в настройки — сводка по коллекции и текущему кадру.
-                    if (showSettings) vm.showDiagnostics { status = it }
+                    if (!showSettings) status = null
                 }
 
                 // Настройка «не гасить экран» теперь действует, а не только
@@ -203,8 +196,12 @@ class MainActivity : ComponentActivity() {
                                         // Корень списка — это «все снимки».
                                         "local" -> store.setLocalFolder(chosen, if (chosen.isBlank()) "" else browseState.pathName)
                                     }
-                                    status = if (browseState.sourceId == "local") "Папка выбрана, список обновляется."
-                                    else "Папка выбрана. Запустите обновление списка."
+                                    if (state.settings.showMode == "art" || state.settings.showMode == "favorites" ||
+                                        (state.settings.showMode == "local" && browseState.sourceId != "local")) {
+                                        store.setShowMode("photos")
+                                    }
+                                    status = "Папка выбрана. Обновляю список…"
+                                    vm.reindex { status = it }
                                 }
                             }
                             vm.closeBrowser()
@@ -436,7 +433,7 @@ class MainActivity : ComponentActivity() {
                         onDiagnostics = { vm.showDiagnostics { status = it } },
                         onClose = { showSettings = false },
                         onEdit = { change -> lifecycleScope.launch { store.change() } },
-                        onBrowseLocal = { vm.openBrowser("local", "Папки на устройстве и флешке") }
+                        onBrowseLocal = { requestMediaPermission() }
                     )
                 } else {
                     SlideshowScreen(
@@ -454,7 +451,7 @@ class MainActivity : ComponentActivity() {
                         onVideoEnded = { vm.onVideoEnded(it) },
                         onVideoError = { id, unsupported -> vm.onVideoError(id, unsupported) },
                         onVideoDuration = { id, ms -> vm.onVideoDuration(id, ms) },
-                        onTap = { if (state.zoomed) vm.resetZoom() else vm.togglePause() },
+                        onTap = { if (state.current == null) openSettings() else if (state.zoomed) vm.resetZoom() else vm.togglePause() },
                         onSwipeNext = { if (!state.zoomed) vm.skip() },
                         onSwipePrev = { if (!state.zoomed) vm.back() },
                         onPinchIn = { vm.zoomIn() },
@@ -484,8 +481,15 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        requestMediaPermission()
-        vm.start()
+        lifecycleScope.launch {
+            val saved = store.settings.first()
+            val empty = saved.showMode == "photos" && saved.settingsPin.isBlank() &&
+                saved.smbHost.isBlank() && saved.yandexToken.isNullOrBlank() && saved.ncUrl.isBlank() &&
+                !LocalGallerySource.hasMediaPermission(this@MainActivity) &&
+                (application as App).database.photoDao().countAll() == 0
+            if (empty) showSettings = true
+            else vm.reindexIfStale(STARTUP_REINDEX_AFTER_MS) { status = it }
+        }
         // 1.3: раз в день — нет ли новой версии на GitHub
         if (savedInstanceState == null) lifecycleScope.launch { com.fotoframe.engine.Updater.checkAtStart(applicationContext) }
 
@@ -564,10 +568,7 @@ class MainActivity : ComponentActivity() {
             missing.none { it == Manifest.permission.ACCESS_MEDIA_LOCATION }
 
         if (missing.isEmpty() || haveMedia) {
-            // При каждом запуске обходить источники незачем: заставка
-            // открывает окно по несколько раз в день. Раз в час достаточно,
-            // остальное делает фоновый воркер и кнопка в настройках.
-            vm.reindexIfStale(STARTUP_REINDEX_AFTER_MS) { status = it }
+            vm.openBrowser("local", "Папки на устройстве и флешке")
         } else {
             permissionLauncher.launch(missing.toTypedArray())
         }
@@ -643,7 +644,7 @@ class MainActivity : ComponentActivity() {
                 // Кнопку отпустили — теперь меню можно подтверждать.
                 menuArmed = true
             } else if (startedHere && event.isTracking && !event.isCanceled) {
-                if (vm.state.value.zoomed) vm.resetZoom() else vm.togglePause()
+                if (vm.state.value.current == null) openSettings() else if (vm.state.value.zoomed) vm.resetZoom() else vm.togglePause()
             }
             return true
         }

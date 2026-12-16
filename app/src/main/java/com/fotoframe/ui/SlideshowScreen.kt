@@ -725,7 +725,7 @@ private fun EmptyState(message: String?) {
                     fontSize = 18.sp
                 )
                 androidx.compose.material3.Text(
-                    text = "Настройки: долгое нажатие на экран, кнопка «Меню» или стрелка вниз на пульте",
+                    text = "Коснитесь экрана или нажмите OK, чтобы открыть настройки",
                     color = Color.White.copy(alpha = 0.5f),
                     fontSize = 15.sp
                 )

@@ -186,6 +186,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Ручное обновление уже идёт — повторное нажатие не запускает второе. */
     private var indexing = false
+    private var pendingReindex: ((String) -> Unit)? = null
     private var selectionRevision = 0
     private var changingSelection = false
 
@@ -239,7 +240,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             var lastSources: List<String?>? = null
             var lastComposition: List<Boolean>? = null
-            var lastLocalFolder: String? = null
+
             var lastMinVideo: Int? = null
             var lastArt: Pair<String, Set<String>>? = null
             application.settingsStore.settings.collect { s ->
@@ -259,13 +260,6 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 val composition = listOf(s.pairPortraits, s.pairByContent, s.skipSimilar, s.yandexOriginals, s.ncOriginals)
                 if (lastComposition != null && composition != lastComposition) clearQueue()
                 lastComposition = composition
-
-                // Выбрали другую папку устройства — обойти устройство заново,
-                // иначе выбор подействовал бы только после ручного обновления.
-                if (lastLocalFolder != null && s.localFolder != lastLocalFolder) {
-                    reindex { report -> Log.i(TAG, "Папка устройства сменилась: $report") }
-                }
-                lastLocalFolder = s.localFolder
 
                 // Сменили порог коротких роликов — пересчитать допуск.
                 if (lastMinVideo != null && s.minVideoSeconds != lastMinVideo) {
@@ -1986,7 +1980,8 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun reindex(force: Boolean = false, onDone: (String) -> Unit = {}) {
         if (indexing) {
-            onDone("Обновление уже идёт")
+            if (!force) pendingReindex = onDone
+            onDone(if (force) "Обновление уже идёт" else "Обновлю список после текущего обхода")
             return
         }
         indexing = true
@@ -2042,8 +2037,13 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 // Ручное обновление — повод дать ещё попытки тому, что не
                 // удалось прочитать: возможно, хранилище снова в сети.
                 dao.resetTries()
+                clearQueue()
+                loadSourceCounts()
             } finally {
                 indexing = false
+                val pending = pendingReindex
+                pendingReindex = null
+                if (pending != null) reindex(onDone = pending)
             }
 
             // Дообработка идёт фоном и может занять часы, показ её не ждёт.

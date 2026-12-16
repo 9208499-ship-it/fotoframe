@@ -1,6 +1,10 @@
 package com.fotoframe.ui
 
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,4 +33,18 @@ fun Modifier.focusHighlight(shape: Shape): Modifier = composed {
             color = if (focused) Color.White else Color.Transparent,
             shape = shape
         )
+}
+
+@Composable
+internal fun FrameButton(onClick: () -> Unit, enabled: Boolean = true, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    androidx.compose.material3.Button(
+        onClick = onClick, enabled = enabled, shape = shape,
+        modifier = Modifier.heightIn(min = 52.dp).focusHighlight(shape)
+    ) {
+        androidx.compose.material3.ProvideTextStyle(
+            androidx.compose.material3.MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+            content
+        )
+    }
 }

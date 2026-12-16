@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,7 +43,7 @@ fun FolderBrowser(
         modifier = modifier
             .fillMaxSize()
             .background(Color(0xFF101214))
-            .padding(horizontal = 64.dp, vertical = 40.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
@@ -76,12 +75,12 @@ fun FolderBrowser(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = onUp) {
+        FlowButtons {
+            FrameButton(onClick = onUp) {
                 Text(if (state.stack.isEmpty()) "Отмена" else "Наверх")
             }
-            Button(onClick = onChoose) { Text("Выбрать эту папку") }
-            Button(onClick = onCancel) { Text("Закрыть") }
+            FrameButton(onClick = onChoose, enabled = !state.loading && state.error == null) { Text("Выбрать эту папку") }
+            FrameButton(onClick = onCancel) { Text("Закрыть") }
         }
 
         if (state.loading) {

@@ -1,6 +1,5 @@
 package com.fotoframe.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
@@ -21,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Switch
@@ -62,16 +60,11 @@ import com.fotoframe.data.prefs.Transition
 import com.fotoframe.engine.PhotoPicker
 import kotlin.math.roundToInt
 
-/**
- * Экран настроек с двумя режимами.
- *
- * Простой режим показывает то, что меняют чаще всего: скорость, порядок,
- * вписывание кадра, наезд на лицо, переход. Этого хватает для повседневного
- * использования.
- *
- * Подробный режим раскрывает всё остальное блоками с заголовками, чтобы
- * глазами легко найти нужное. Переключатель режима — первая строка.
- */
+private enum class Tab(val title: String) {
+    SOURCES("Источники"), SHOW("Показ"), FILTER("Отбор"), STYLE("Оформление"),
+    AUDIO("Музыка"), SCREEN("Экран и погода"), SERVICE("Сервис")
+}
+
 @Composable
 fun SettingsScreen(
     settings: SlideshowSettings,
@@ -161,779 +154,829 @@ fun SettingsScreen(
     onBrowseLocal: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var advanced by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(if (totalPhotos == 0) Tab.SOURCES else Tab.SHOW) }
+    var source by remember { mutableStateOf("local") }
+    val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
+    val initialFocus = remember { FocusRequester() }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xFF101214))
-            .padding(horizontal = 64.dp, vertical = 40.dp)
+        modifier.fillMaxSize().background(Color(0xFF101214))
+            .padding(horizontal = if (compact) 12.dp else 32.dp, vertical = if (compact) 8.dp else 18.dp)
     ) {
-
-    // Отчёты и диагностика — закреплённой панелью сверху, вне прокрутки.
-    // Раньше они были последним элементом списка и оказывались за нижним
-    // краем экрана: нажимаешь «обновить» — и как будто ничего не происходит.
-    StatusPanel(statusMessage)
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Column(Modifier.padding(bottom = 8.dp)) {
-                Text(
-                    "Настройки рамки",
-                    color = Color.White,
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Light
-                )
-                Text(
-                    "В коллекции $totalPhotos снимков",
-                    color = Color.White.copy(alpha = 0.55f),
-                    fontSize = 16.sp
-                )
-            }
-        }
-
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ModeTab("Простые", !advanced) { advanced = false }
-                ModeTab("Все настройки", advanced) { advanced = true }
-            }
-        }
-
-        // ======== Простой набор — всегда виден ========
-
-        item {
-            ShowModeCard(
-                settings = settings,
-                counts = sourceCounts,
-                onMode = onShowModeChange,
-                onMet = onArtMetChange,
-                onMuseum = onArtMuseumChange,
-                onCleveland = onArtClevelandChange,
-                onCaption = onShowArtCaptionChange,
-                onRussian = onArtRussianChange,
-                onMinVideo = onMinVideoSecondsChange
-            )
-        }
-
-        item { SectionTitle("Показ") }
-
-        item {
-            StepperRow(
-                title = "Держать кадр",
-                value = "${settings.intervalSeconds} с",
-                onPrev = { onIntervalChange((settings.intervalSeconds - 5).coerceAtLeast(5)) },
-                onNext = { onIntervalChange((settings.intervalSeconds + 5).coerceAtMost(600)) }
-            )
-        }
-
-        item {
-            ChoiceRow(
-                title = "Порядок",
-                options = PhotoOrder.values().toList(),
-                selected = settings.order,
-                labelOf = ::orderLabel,
-                onSelect = onOrderChange
-            )
-        }
-
-        item {
-            ChoiceRow(
-                title = "Кадр в экране",
-                options = FitMode.values().toList(),
-                selected = settings.fitMode,
-                labelOf = ::fitLabel,
-                onSelect = onFitModeChange
-            )
-        }
-
-        item {
-            SwitchRow(
-                title = "Пропускать похожие снимки серии",
-                subtitle = "Из десяти кадров, снятых подряд с одной точки, за цикл показывается один. " +
-                    "Похожесть считается по отпечатку картинки, серия — та же папка и полторы " +
-                    "минуты по времени съёмки. Отпечатки досчитываются постепенно",
-                checked = settings.skipSimilar,
-                onChange = onSkipSimilarChange
-            )
-        }
-
-        item {
-            SwitchRow(
-                title = "Вертикальные снимки парами",
-                subtitle = "Два вертикальных кадра рядом заполняют экран без обрезки " +
-                    "и без полей. Если пары не нашлось, снимок показывается один",
-                checked = settings.pairPortraits,
-                onChange = onPairPortraitsChange
-            )
-        }
-
-        if (settings.pairPortraits) {
-            item {
-                SwitchRow(
-                    title = "Подбирать пару по содержимому",
-                    subtitle = "Снимок с людьми встаёт рядом со снимком с людьми, а пейзаж " +
-                        "рядом с пейзажем — вместо портрета рядом с тарелкой. Если подходящей " +
-                        "пары нет, берётся любая. Выключено — пара случайная, как раньше",
-                    checked = settings.pairByContent,
-                    onChange = onPairByContentChange
-                )
-            }
-        }
-
-        item {
-            SwitchRow(
-                title = "Вертикальные снимки целиком",
-                subtitle = "Когда пары нет: показывать полностью, с размытым фоном по бокам",
-                checked = settings.portraitFitWhole,
-                onChange = onPortraitFitWholeChange
-            )
-        }
-
-        item {
-            SwitchRow(
-                title = "Наезд на лицо",
-                subtitle = "В режиме «во весь экран с наездом» камера ведёт к лицу, " +
-                    "если оно есть на снимке",
-                checked = settings.faceFocus,
-                onChange = onFaceFocusChange
-            )
-        }
-
-        item {
-            val b = settings.backdropSaturation
-            StepperRow(
-                title = "Насыщенность размытого фона",
-                caption = when {
-                    b <= 0.01f -> "Чёрно-белый фон"
-                    b < 0.5f -> "Приглушённый, почти серый"
-                    b < 0.9f -> "Приглушённый — не спорит со снимком"
-                    b < 1.2f -> "Как на снимке"
-                    else -> "Сочнее снимка, как в Fotoo"
-                } + ". Затемнение подстраивается само: чем насыщеннее, тем светлее. " +
-                    "Действует в режиме «целиком, размытый фон» и у пар",
-                value = "${(b * 100).toInt()}%",
-                onPrev = { onBackdropSaturationChange((b - 0.25f).coerceAtLeast(0f)) },
-                onNext = { onBackdropSaturationChange((b + 0.25f).coerceAtMost(1.5f)) }
-            )
-        }
-
-        item {
-            RowCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Перенос настроек", color = Color.White, fontSize = 20.sp)
-                    Text(
-                        "Переносятся настройки показа, звука и оформления. Подключения, ПИН и личные данные остаются на устройстве. " +
-                            "На сетевом диске файл лежит в папке «_Фоторамка».",
-                        color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { onExportSettings(true) }) { Text("Сохранить на хранилище") }
-                        Button(onClick = { onImportSettings(true) }) { Text("Загрузить с хранилища") }
+        StatusPanel(statusMessage)
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item(key = "header") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (totalPhotos == 0) "С чего начать" else "Фоторамка", fontSize = 26.sp, color = Color.White)
+                        Text("Доступно кадров · $totalPhotos", fontSize = 16.sp, color = Color(0xFFB8C5D7))
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(onClick = { onExportSettings(false) }) { Text("Сохранить в файл") }
-                        Button(onClick = { onImportSettings(false) }) { Text("Загрузить из файла") }
-                    }
-                    Text(
-                        "Файл — в папке приложения Android/data/com.fotoframe/files, переносится " +
-                            "командами adb pull и adb push.",
-                        color = Color.White.copy(alpha = 0.45f), fontSize = 13.sp
-                    )
+                    FrameButton(onClick = onClose) { Text("К показу") }
                 }
             }
-        }
-
-        item {
-            MusicCard(
-                settings = settings,
-                nowPlaying = nowPlaying,
-                onMode = onMusicModeChange,
-                onBrowse = onMusicBrowse,
-                onUrl = onMusicStreamUrlChange,
-                onVolume = onMusicVolumeChange,
-                folders = musicFolders,
-                onLoadFolders = onMusicFoldersLoad,
-                onDeviceFolder = onMusicDeviceFolderChange
-            )
-        }
-
-        if (settings.musicMode != "off") {
-            item {
-                SwitchRow(
-                    "Музыка в экранной заставке",
-                    "Заставка включается сама, в том числе ночью, поэтому по умолчанию она без звука",
-                    settings.musicInScreensaver
-                ) { v -> onEdit { setMusicInScreensaver(v) } }
-            }
-            item {
-                SwitchRow(
-                    "Ночной режим музыки",
-                    if (settings.musicNight) {
-                        "С %02d:00 до %02d:00 — %s".format(
-                            settings.musicNightFrom, settings.musicNightTo,
-                            if (settings.musicNightVolume == 0) "музыка выключена"
-                            else "громкость ${settings.musicNightVolume}%"
-                        )
-                    } else "Тише или совсем без музыки в заданные часы",
-                    settings.musicNight
-                ) { v -> onEdit { setMusicNight(v) } }
-            }
-            if (settings.musicNight) {
-                item {
-                    StepperRow(
-                        title = "Ночь начинается",
-                        value = "%02d:00".format(settings.musicNightFrom),
-                        onPrev = { onEdit { setMusicNightFrom(settings.musicNightFrom - 1) } },
-                        onNext = { onEdit { setMusicNightFrom(settings.musicNightFrom + 1) } }
-                    )
-                }
-                item {
-                    StepperRow(
-                        title = "Ночь заканчивается",
-                        value = "%02d:00".format(settings.musicNightTo),
-                        onPrev = { onEdit { setMusicNightTo(settings.musicNightTo - 1) } },
-                        onNext = { onEdit { setMusicNightTo(settings.musicNightTo + 1) } }
-                    )
-                }
-                item {
-                    StepperRow(
-                        title = "Громкость ночью",
-                        caption = "0 — музыка ночью выключается и сама включается утром",
-                        value = if (settings.musicNightVolume == 0) "выкл" else "${settings.musicNightVolume}%",
-                        onPrev = { onEdit { setMusicNightVolume(settings.musicNightVolume - 5) } },
-                        onNext = { onEdit { setMusicNightVolume(settings.musicNightVolume + 5) } }
-                    )
-                }
-            }
-        }
-
-        item {
-            val z = settings.zoomStrength
-            StepperRow(
-                title = "Сила наезда",
-                caption = when {
-                    z <= 1.001f -> "Наезда нет, кадр стоит неподвижно"
-                    z <= 1.10f -> "Едва заметное движение"
-                    z <= 1.20f -> "Спокойное движение"
-                    else -> "Заметный наезд"
-                } + ". Темп задаётся интервалом смены: чем он больше, тем медленнее",
-                value = if (z <= 1.001f) "выкл" else "+${((z - 1f) * 100).toInt()}%",
-                onPrev = { onZoomStrengthChange((z - 0.04f).coerceAtLeast(1f)) },
-                onNext = { onZoomStrengthChange((z + 0.04f).coerceAtMost(1.40f)) }
-            )
-        }
-
-        item {
-            WeatherCard(
-                settings = settings,
-                cities = cities,
-                onShowWeatherChange = onShowWeatherChange,
-                onSearch = onCitySearch,
-                onPick = onCityPick,
-                onDetect = onDetectCity,
-                onYandexKey = onYandexWeatherKeyChange,
-                onYandexRefresh = onYandexRefreshChange,
-                onShowCity = onShowWeatherCityChange,
-                onShowWind = onShowWindChange,
-                onShowPrecipHint = onShowPrecipHintChange,
-                onEdit = onEdit,
-                source = weatherSource
-            )
-        }
-
-        item {
-            val p = settings.zoomPace
-            StepperRow(
-                title = "Скорость наезда",
-                caption = when {
-                    p >= 0.95f -> "Движение растянуто на весь показ — самое спокойное"
-                    p >= 0.65f -> "Наезд заканчивается раньше смены кадра"
-                    p >= 0.35f -> "Быстрый наезд, дальше кадр стоит крупным планом"
-                    else -> "Очень быстрый наезд в начале показа"
-                } + ". При коротком интервале только этим и получается ускорить движение",
-                value = "${(p * 100).toInt()}% показа",
-                onPrev = { onZoomPaceChange((p - 0.15f).coerceAtLeast(0.15f)) },
-                onNext = { onZoomPaceChange((p + 0.15f).coerceAtMost(1f)) }
-            )
-        }
-
-        item {
-            SwitchRow(
-                title = "Наезд и на кадрах без лица",
-                subtitle = "Если лица в кадре нет, камера наезжает к самому заметному месту " +
-                    "снимка — горизонту, зданию, цветку; на ровном кадре — от центра. " +
-                    "Выключено — такие снимки стоят неподвижно",
-                checked = settings.zoomWithoutFace,
-                onChange = onZoomWithoutFaceChange
-            )
-        }
-
-        item {
-            SwitchRow(
-                title = "Наезд на лицо в режиме «целиком»",
-                subtitle = "Горизонтальный снимок появляется весь, с полями, и медленно " +
-                    "увеличивается к лицу, пока поля не уйдут. Без лица кадр стоит на месте",
-                checked = settings.fitFaceZoom,
-                onChange = onFitFaceZoomChange
-            )
-        }
-
-        item {
-            ChoiceRow(
-                title = "Эффект смены",
-                options = Transition.values().toList(),
-                selected = settings.transition,
-                labelOf = Transitions::label,
-                onSelect = onTransitionChange
-            )
-        }
-
-        // ======== Подробный набор ========
-
-        item {
-            AnimatedVisibility(visible = advanced) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-
-                    SectionTitle("Приоритет новых снимков")
-
-                    val share = PhotoPicker.medianShare(settings.recencyBias)
-                    StepperRow(
-                        title = "Насколько новые важнее старых",
-                        caption = if (settings.recencyBias <= 1.05f)
-                            "Отключено: все снимки одинаково часто"
-                        else
-                            "Половина показов — самые свежие ${(share * 100).roundToInt()}% коллекции",
-                        value = if (settings.recencyBias <= 1.05f) "выкл"
-                        else "%.1f".format(settings.recencyBias),
-                        onPrev = { onRecencyBiasChange((settings.recencyBias - 0.5f).coerceAtLeast(1f)) },
-                        onNext = { onRecencyBiasChange((settings.recencyBias + 0.5f).coerceAtMost(6f)) }
-                    )
-
-                    StepperRow(
-                        title = "Доля показов для новинок",
-                        caption = if (settings.freshBoost < 0.01f) "Отключено"
-                        else "Каждый ${(1f / settings.freshBoost).roundToInt()}-й кадр — снимок, " +
-                            "который рамка ещё не показывала",
-                        value = "${(settings.freshBoost * 100).roundToInt()}%",
-                        onPrev = { onFreshBoostChange((settings.freshBoost - 0.05f).coerceAtLeast(0f)) },
-                        onNext = { onFreshBoostChange((settings.freshBoost + 0.05f).coerceAtMost(0.6f)) }
-                    )
-
-                    StepperRow(
-                        title = "Снимок считается новым",
-                        value = "${settings.freshWindowDays} дн.",
-                        onPrev = { onFreshWindowChange((settings.freshWindowDays - 7).coerceAtLeast(1)) },
-                        onNext = { onFreshWindowChange((settings.freshWindowDays + 7).coerceAtMost(180)) }
-                    )
-
-                    StepperRow(
-                        title = "Не повторять снимок",
-                        value = if (settings.repeatCooldownDays == 0) "выкл"
-                        else "${settings.repeatCooldownDays} дн.",
-                        onPrev = { onRepeatCooldownChange((settings.repeatCooldownDays - 7).coerceAtLeast(0)) },
-                        onNext = { onRepeatCooldownChange((settings.repeatCooldownDays + 7).coerceAtMost(365)) }
-                    )
-
-                    SectionTitle("Что не пускать на экран")
-
-                    SwitchRow(
-                        "Скриншоты, загрузки, мессенджеры", null,
-                        settings.skipJunkFolders, onSkipJunkFoldersChange
-                    )
-                    SwitchRow(
-                        "Картинки PNG и WebP", null,
-                        settings.skipPng, onSkipPngChange
-                    )
-                    StepperRow(
-                        title = "Минимальное разрешение",
-                        caption = if (settings.minMegapixels < 0.1f) "Без ограничения"
-                        else "Меньше ${"%.1f".format(settings.minMegapixels)} Мп не показывать",
-                        value = if (settings.minMegapixels < 0.1f) "выкл"
-                        else "${"%.1f".format(settings.minMegapixels)} Мп",
-                        onPrev = { onMinMegapixelsChange((settings.minMegapixels - 0.5f).coerceAtLeast(0f)) },
-                        onNext = { onMinMegapixelsChange((settings.minMegapixels + 0.5f).coerceAtMost(12f)) }
-                    )
-                    StepperRow(
-                        title = "Минимальный вес файла",
-                        value = if (settings.minFileSizeKb == 0) "выкл" else "${settings.minFileSizeKb} КБ",
-                        onPrev = { onMinFileSizeChange((settings.minFileSizeKb - 100).coerceAtLeast(0)) },
-                        onNext = { onMinFileSizeChange((settings.minFileSizeKb + 100).coerceAtMost(5000)) }
-                    )
-                    StepperRow(
-                        title = "Предельная вытянутость кадра",
-                        caption = if (settings.maxAspectRatio <= 1f) "Без ограничения"
-                        else "Отсекает штрихкоды и длинные скриншоты",
-                        value = if (settings.maxAspectRatio <= 1f) "выкл"
-                        else "${"%.2f".format(settings.maxAspectRatio)}:1",
-                        onPrev = {
-                            onMaxAspectChange(
-                                if (settings.maxAspectRatio <= 1.25f) 0f
-                                else settings.maxAspectRatio - 0.25f
-                            )
-                        },
-                        onNext = {
-                            onMaxAspectChange(
-                                if (settings.maxAspectRatio < 1.25f) 1.25f
-                                else (settings.maxAspectRatio + 0.25f).coerceAtMost(5f)
-                            )
+            item(key = "tabs") {
+                FlowButtons {
+                    Tab.entries.forEach { page ->
+                        ModeTab(page.title, tab == page, if (page == Tab.SOURCES) Modifier.focusRequester(initialFocus) else Modifier) {
+                            tab = page
                         }
-                    )
+                    }
+                }
+                LaunchedEffect(Unit) { if (totalPhotos == 0) initialFocus.requestFocus() }
+            }
+            when (tab) {
+                Tab.SOURCES -> {
+                    item(key = "sources") {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Где ваши снимки?", fontSize = 22.sp, color = Color.White)
+                            FlowButtons {
+                                listOf("local" to "Устройство и флешка", "yandex" to "Яндекс.Диск",
+                                    "smb" to "Сетевая папка", "nc" to "Nextcloud").forEach { (id, label) ->
+                                    ModeTab(label, source == id) { source = id }
+                                }
+                            }
+                            if (totalPhotos == 0) {
+                                FrameButton(onClick = { onShowModeChange("art"); onClose() }) {
+                                    Text("Показать картины музеев через интернет")
+                                }
+                            }
+                        }
+                    }
+                    when (source) {
+                        "local" ->
+                            item(key = "local") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    SectionTitle("Устройство и флешка")
 
-                    SectionTitle("Переход")
+                                    RowCard {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Text(
+                                                "Папка: " + settings.localFolderName.ifBlank { "все снимки устройства и флешки" },
+                                                color = Color.White, fontSize = 20.sp
+                                            )
+                                            Text(
+                                                "Папки — как их видит галерея Android: по имени папки со снимками. " +
+                                                    "После выбора список обновится сам.",
+                                                color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp
+                                            )
+                                            FlowButtons {
+                                                FrameButton(onClick = onBrowseLocal) { Text("Открыть галерею и выбрать папку") }
+                                                if (settings.localFolder.isNotBlank()) {
+                                                    FrameButton(onClick = { onEdit { setLocalFolder("", ""); onReindex() } }) { Text("Все папки") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        "yandex" ->
+                            item(key = "yandex") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    SectionTitle("Яндекс.Диск")
 
-                    StepperRow(
-                        title = "Длительность перехода",
-                        value = "${settings.transitionMillis} мс",
-                        onPrev = { onTransitionMillisChange((settings.transitionMillis - 200).coerceAtLeast(200)) },
-                        onNext = { onTransitionMillisChange((settings.transitionMillis + 200).coerceAtMost(4000)) }
-                    )
+                                    var token by remember { mutableStateOf(settings.yandexToken.orEmpty()) }
+                                    RowCard {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Text("Токен доступа", color = Color.White, fontSize = 20.sp)
+                                            Text(
+                                                "Получите токен на телефоне через oauth.yandex.ru и введите здесь. " +
+                                                    "Рамка запросит только чтение файлов.",
+                                                color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp
+                                            )
+                                            LabeledField("Токен", "y0_...", token, isPassword = true) { token = it }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Text(
+                                                    if (token.isBlank()) "Токен не введён" else "Введено символов: ${token.length}",
+                                                    color = Color.White.copy(alpha = 0.5f), fontSize = 14.sp
+                                                )
+                                                // Ввод через adb дописывает к уже введённому — от склейки
+                                                // двух токенов спасает только очистка.
+                                                if (token.isNotBlank()) {
+                                                    FrameButton(onClick = { token = "" }) { Text("Очистить") }
+                                                }
+                                            }
+                                            ToggleLine(
+                                                "Исходные файлы вместо превью",
+                                                "Превью Диска не крупнее 1920 точек и пережато — на большом экране " +
+                                                    "это видно. Исходники чётче, но тяжелее для сети",
+                                                settings.yandexOriginals,
+                                                titleSize = 18
+                                            ) { v -> onEdit { setYandexOriginals(v) } }
+                                            Text(
+                                                "Папка: " + settings.yandexFolder.ifBlank { "весь Диск" },
+                                                color = Color.White.copy(alpha = 0.7f),
+                                                fontSize = 16.sp
+                                            )
 
-                    SectionTitle("Поверх снимка")
+                                            FlowButtons {
+                                                FrameButton(onClick = { onYandexTokenChange(token) }) {
+                                                    Text("Сохранить токен")
+                                                }
+                                                FrameButton(onClick = { onYandexConnect(token) }) {
+                                                    Text("Подключиться и выбрать папку")
+                                                }
+                                            }
 
-                    SwitchRow("Часы", null, settings.showClock, onShowClockChange)
-                    SwitchRow("Сегодняшняя дата", null, settings.showDate, onShowDateChange)
-                    SwitchRow(
-                        "Дата съёмки",
-                        "Только настоящая, из самого снимка. Дата копирования на хранилище не показывается",
-                        settings.showPhotoDate, onShowPhotoDateChange
-                    )
-                    SwitchRow(
-                        "Где снято",
-                        "Город определяется по координатам из снимка, если они есть",
-                        settings.showLocation, onShowLocationChange
-                    )
-                    SwitchRow(
-                        "Имя файла",
-                        "Для коллекций картин это обычно название работы. Без расширения, " +
-                            "подчёркивания заменены пробелами",
-                        settings.showFileName, onShowFileNameChange
-                    )
-                    StepperRow(
-                        title = "Имя файла и подпись картины — с задержкой",
-                        caption = if (settings.captionDelaySeconds == 0) "Появляются сразу со сменой кадра"
-                        else "Появляются через ${settings.captionDelaySeconds} с — можно успеть угадать автора",
-                        value = if (settings.captionDelaySeconds == 0) "сразу" else "${settings.captionDelaySeconds} с",
-                        onPrev = { onEdit { setCaptionDelaySeconds(prevDelay(settings.captionDelaySeconds)) } },
-                        onNext = { onEdit { setCaptionDelaySeconds(nextDelay(settings.captionDelaySeconds)) } }
-                    )
-                    StepperRow(
-                        title = "Размер надписей",
-                        caption = "Часы, дата, погода и подписи. Крупнее — для большого экрана или если смотрят издалека",
-                        value = "${(settings.textScale * 100).roundToInt()}%",
-                        onPrev = { onEdit { setTextScale(((settings.textScale * 10).roundToInt() - 1) / 10f) } },
-                        onNext = { onEdit { setTextScale(((settings.textScale * 10).roundToInt() + 1) / 10f) } }
-                    )
-                    // 1.4: цвет надписей — яркий жёлтый читается и на светлом, и на пёстром кадре
-                    ChoiceRow(
-                        "Цвет надписей (часы, дата, погода, подписи)",
-                        com.fotoframe.data.prefs.TextTint.entries.toList(),
-                        settings.textTint,
-                        { it.label }
-                    ) { v -> onEdit { setTextTint(v) } }
+                                            SourceLeftovers(
+                                                configured = !settings.yandexToken.isNullOrBlank(),
+                                                count = sourceCounts["yandex"] ?: 0,
+                                                title = "Диска",
+                                                onRemove = { onRemoveSource("yandex") }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        "smb" ->
+                            item(key = "smb") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    SectionTitle("Сетевая папка")
 
-                    SectionTitle("В этот день")
-                    StepperRow(
-                        title = "Снимки этого дня прошлых лет",
-                        caption = if (settings.memoriesShare == 0) "Выключено"
-                        else "Примерно каждый ${maxOf(1, 100 / settings.memoriesShare)}-й кадр — снятый в этот же день " +
-                            "в прошлые годы, с подписью «3 года назад» у даты",
-                        value = if (settings.memoriesShare == 0) "выкл" else "${settings.memoriesShare}%",
-                        onPrev = { onEdit { setMemoriesShare(settings.memoriesShare - 5) } },
-                        onNext = { onEdit { setMemoriesShare(settings.memoriesShare + 5) } }
-                    )
-                    if (settings.memoriesShare > 0) {
+                                    var host by remember { mutableStateOf(settings.smbHost) }
+                                    var user by remember { mutableStateOf(settings.smbUser) }
+                                    var password by remember { mutableStateOf(settings.smbPassword) }
+
+                                    RowCard {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Text("Папка на сетевом хранилище", color = Color.White, fontSize = 20.sp)
+                                            Text(
+                                                "Работает по SMB2 и SMB3. Адрес — только имя или IP, " +
+                                                    "без smb:// в начале. Логин оставьте пустым для гостевого доступа. " +
+                                                    "Общую папку и папку внутри неё выбирают в обзоре.",
+                                                color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp
+                                            )
+                                            LabeledField("Адрес хранилища", "192.168.100.10", host) { host = it }
+                                            LabeledField("Пользователь", "", user) { user = it }
+                                            LabeledField("Пароль", "", password, isPassword = true) { password = it }
+
+                                            Text(
+                                                "Общая папка: " + settings.smbShare.ifBlank { "не выбрана" } +
+                                                    "   ·   Папка: " + settings.smbFolder.ifBlank { "вся общая папка" },
+                                                color = Color.White.copy(alpha = 0.7f),
+                                                fontSize = 16.sp
+                                            )
+
+                                            SourceLeftovers(
+                                                configured = settings.smbHost.isNotBlank() && settings.smbShare.isNotBlank(),
+                                                count = sourceCounts["smb"] ?: 0,
+                                                title = "сетевой папки",
+                                                onRemove = { onRemoveSource("smb") }
+                                            )
+
+                                            FlowButtons {
+                                                FrameButton(onClick = {
+                                                    // Сохранение и обзор — одной цепочкой в Activity:
+                                                    // раньше обзор стартовал сразу и на чистой
+                                                    // установке читал ещё пустые настройки.
+                                                    onSmbConnect(host, settings.smbShare, user, password)
+                                                }) {
+                                                    Text("Подключиться и выбрать папку")
+                                                }
+                                                FrameButton(onClick = {
+                                                    onSmbChange(host, settings.smbShare, user, password, settings.smbFolder)
+                                                }) {
+                                                    Text("Только сохранить")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        "nc" ->
+                            item(key = "nc") {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    SectionTitle("Диск (Nextcloud)")
+
+                                    var ncUrl by remember { mutableStateOf(settings.ncUrl) }
+                                    var ncUser by remember { mutableStateOf(settings.ncUser) }
+                                    var ncPassword by remember { mutableStateOf(settings.ncPassword) }
+
+                                    RowCard {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            Text("Фото с Диска — откуда угодно", color = Color.White, fontSize = 20.sp)
+                                            Text(
+                                                "Рамка читает фото через интернет, не только дома. Адрес — как в браузере, " +
+                                                    "например disk.example.ru. Пароль — не основной, а пароль приложения: " +
+                                                    "на Диске «Настройки → Безопасность → Создать пароль приложения». " +
+                                                    "Берутся фото из выбранной папки и из всех папок внутри неё.",
+                                                color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp
+                                            )
+                                            LabeledField("Адрес Диска", "disk.example.ru", ncUrl) { ncUrl = it }
+                                            LabeledField("Имя пользователя", "", ncUser) { ncUser = it }
+                                            LabeledField("Пароль приложения", "", ncPassword, isPassword = true) { ncPassword = it }
+                                            ToggleLine(
+                                                "Исходные файлы вместо превью",
+                                                "Превью Диска до 2560 точек — лёгкое для сети. Исходники чётче, но тяжелее",
+                                                settings.ncOriginals,
+                                                titleSize = 18
+                                            ) { v -> onEdit { setNcOriginals(v) } }
+                                            Text(
+                                                "Папка: " + settings.ncFolder.ifBlank { "весь Диск" },
+                                                color = Color.White.copy(alpha = 0.7f),
+                                                fontSize = 16.sp
+                                            )
+                                            SourceLeftovers(
+                                                configured = settings.ncUrl.isNotBlank() && settings.ncUser.isNotBlank() &&
+                                                    settings.ncPassword.isNotBlank(),
+                                                count = sourceCounts["nc"] ?: 0,
+                                                title = "Диска",
+                                                onRemove = { onRemoveSource("nc") }
+                                            )
+                                            FlowButtons {
+                                                FrameButton(onClick = { onNcSave(ncUrl, ncUser, ncPassword, true) }) {
+                                                    Text("Подключиться и выбрать папку")
+                                                }
+                                                FrameButton(onClick = { onNcSave(ncUrl, ncUser, ncPassword, false) }) {
+                                                    Text("Только сохранить")
+                                                }
+                                                if (settings.ncPassword.isNotBlank()) {
+                                                    FrameButton(onClick = {
+                                                        ncPassword = ""
+                                                        onNcSave(ncUrl, ncUser, "", false)
+                                                    }) { Text("Отключить") }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                    item {
+                        FlowButtons {
+                            FrameButton(onClick = onReindex) { Text("Обновить список") }
+                            FrameButton(onClick = onClose) { Text("К показу") }
+                        }
+                    }
+                }
+                Tab.SHOW -> {
+                    item {
+                        ShowModeCard(
+                            settings = settings,
+                            counts = sourceCounts,
+                            onMode = onShowModeChange,
+                            onMet = onArtMetChange,
+                            onMuseum = onArtMuseumChange,
+                            onCleveland = onArtClevelandChange,
+                            onCaption = onShowArtCaptionChange,
+                            onRussian = onArtRussianChange,
+                            onMinVideo = onMinVideoSecondsChange
+                        )
+                    }
+
+                    item { SectionTitle("Показ") }
+
+                    item {
                         StepperRow(
-                            title = "«Этот день» — плюс-минус",
-                            value = "${settings.memoriesWindowDays} дн.",
-                            onPrev = { onEdit { setMemoriesWindowDays(settings.memoriesWindowDays - 1) } },
-                            onNext = { onEdit { setMemoriesWindowDays(settings.memoriesWindowDays + 1) } }
+                            title = "Держать кадр",
+                            value = "${settings.intervalSeconds} с",
+                            onPrev = { onIntervalChange((settings.intervalSeconds - 5).coerceAtLeast(5)) },
+                            onNext = { onIntervalChange((settings.intervalSeconds + 5).coerceAtMost(600)) }
                         )
                     }
 
-                    SectionTitle("Рама и паспарту")
-                    ChoiceRow("Рама для своих снимков", com.fotoframe.data.prefs.FrameStyle.entries.toList(),
-                        settings.framePhotos, ::frameLabel) { v -> onEdit { setFramePhotos(v) } }
-                    SwitchRow("Паспарту для своих снимков", "Светлое поле со скосом вокруг снимка, как у оформленной фотографии",
-                        settings.matPhotos) { v -> onEdit { setMatPhotos(v) } }
-                    ChoiceRow("Рама для картин музеев", com.fotoframe.data.prefs.FrameStyle.entries.toList(),
-                        settings.frameArt, ::frameLabel) { v -> onEdit { setFrameArt(v) } }
-                    SwitchRow("Паспарту для картин", null, settings.matArt) { v -> onEdit { setMatArt(v) } }
-
-                    SectionTitle("Качество")
-                    SwitchRow(
-                        "Не показывать неудачные кадры",
-                        "Смазанные, слишком тёмные и пересвеченные пропускаются. Пороги осторожные: портрет с размытым " +
-                            "фоном остаётся",
-                        settings.skipPoor
-                    ) { v -> onEdit { setSkipPoor(v) } }
-
-                    SectionTitle("Ночь")
-                    SwitchRow(
-                        "Расписание экрана",
-                        if (settings.screenSleep) "С %02d:00 до %02d:00 рамка спит: показ стоит, NAS и Диск не трогаются".format(
-                            settings.sleepFrom, settings.sleepTo)
-                        else "Ночью — тёмный экран, показ и загрузки стоят, утром продолжается сам",
-                        settings.screenSleep
-                    ) { v -> onEdit { setScreenSleep(v) } }
-                    if (settings.screenSleep) {
-                        StepperRow(title = "Засыпает", value = "%02d:00".format(settings.sleepFrom),
-                            onPrev = { onEdit { setSleepFrom(settings.sleepFrom - 1) } },
-                            onNext = { onEdit { setSleepFrom(settings.sleepFrom + 1) } })
-                        StepperRow(title = "Просыпается", value = "%02d:00".format(settings.sleepTo),
-                            onPrev = { onEdit { setSleepTo(settings.sleepTo - 1) } },
-                            onNext = { onEdit { setSleepTo(settings.sleepTo + 1) } })
-                        SwitchRow("Ночью тусклые часы", "Выключено — совсем чёрный экран", settings.sleepClock) { v -> onEdit { setSleepClock(v) } }
+                    item {
+                        ChoiceRow(
+                            title = "Порядок",
+                            options = PhotoOrder.values().toList(),
+                            selected = settings.order,
+                            labelOf = ::orderLabel,
+                            onSelect = onOrderChange
+                        )
                     }
 
-                    SectionTitle("Экран")
-                    SwitchRow(
-                        "Защита от выгорания",
-                        "Часы, погода и подписи раз в 3 минуты чуть сдвигаются — для OLED-экранов",
-                        settings.burnInShift
-                    ) { v -> onEdit { setBurnInShift(v) } }
+                    item {
+                        ChoiceRow(
+                            title = "Кадр в экране",
+                            options = FitMode.values().toList(),
+                            selected = settings.fitMode,
+                            labelOf = ::fitLabel,
+                            onSelect = onFitModeChange
+                        )
+                    }
+                    item {
+                        ChoiceRow(
+                            title = "Эффект смены",
+                            options = Transition.values().toList(),
+                            selected = settings.transition,
+                            labelOf = Transitions::label,
+                            onSelect = onTransitionChange
+                        )
+                    }
+                    item(key = "transition") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionTitle("Переход")
 
-                    SwitchRow(
-                        "Не гасить экран",
-                        "Иначе приставка уснёт по своему таймеру",
-                        settings.keepScreenOn, onKeepScreenOnChange
-                    )
-                    AutostartCard(settings.autostart) { v -> onEdit { setAutostart(v) } }
-                    PinCard(settings.settingsPin) { pin -> onEdit { setSettingsPin(pin) } }
-                    SwitchRow(
-                        "Блокировка (планшет на подоконнике)",
-                        if (settings.settingsPin.isBlank()) "Сначала задайте ПИН-код выше"
-                        else "Приложение закрепляется на экране: «Домой» и «Недавние» не работают, выход и настройки — " +
-                            "только по ПИН-коду. В Android должно быть включено «Закрепление приложений»",
-                        settings.kioskLock
-                    ) { v -> onEdit { setKioskLock(v) } }
-
-                    SectionTitle("Устройство и флешка")
-
-                    RowCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(
-                                "Папка: " + settings.localFolderName.ifBlank { "все снимки устройства и флешки" },
-                                color = Color.White, fontSize = 20.sp
+                            StepperRow(
+                                title = "Длительность перехода",
+                                value = "${settings.transitionMillis} мс",
+                                onPrev = { onTransitionMillisChange((settings.transitionMillis - 200).coerceAtLeast(200)) },
+                                onNext = { onTransitionMillisChange((settings.transitionMillis + 200).coerceAtMost(4000)) }
                             )
-                            Text(
-                                "Папки — как их видит галерея Android: по имени папки со снимками. " +
-                                    "После выбора список обновится сам.",
-                                color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp
+                        }
+                    }
+                    item {
+                        SwitchRow(
+                            title = "Вертикальные снимки парами",
+                            subtitle = "Два вертикальных кадра рядом заполняют экран без обрезки " +
+                                "и без полей. Если пары не нашлось, снимок показывается один",
+                            checked = settings.pairPortraits,
+                            onChange = onPairPortraitsChange
+                        )
+                    }
+
+                    if (settings.pairPortraits) {
+                        item {
+                            SwitchRow(
+                                title = "Подбирать пару по содержимому",
+                                subtitle = "Снимок с людьми встаёт рядом со снимком с людьми, а пейзаж " +
+                                    "рядом с пейзажем — вместо портрета рядом с тарелкой. Если подходящей " +
+                                    "пары нет, берётся любая. Выключено — пара случайная, как раньше",
+                                checked = settings.pairByContent,
+                                onChange = onPairByContentChange
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Button(onClick = onBrowseLocal) { Text("Выбрать папку") }
-                                if (settings.localFolder.isNotBlank()) {
-                                    Button(onClick = { onEdit { setLocalFolder("", "") } }) { Text("Все снимки") }
-                                }
-                            }
                         }
                     }
 
-                    SectionTitle("Яндекс.Диск")
+                    item {
+                        SwitchRow(
+                            title = "Вертикальные снимки целиком",
+                            subtitle = "Когда пары нет: показывать полностью, с размытым фоном по бокам",
+                            checked = settings.portraitFitWhole,
+                            onChange = onPortraitFitWholeChange
+                        )
+                    }
 
-                    var token by remember { mutableStateOf(settings.yandexToken.orEmpty()) }
-                    RowCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Токен доступа", color = Color.White, fontSize = 20.sp)
-                            Text(
-                                "Получите токен на телефоне через oauth.yandex.ru и введите здесь. " +
-                                    "Рамка запросит только чтение файлов.",
-                                color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp
+                    item {
+                        SwitchRow(
+                            title = "Наезд на лицо",
+                            subtitle = "В режиме «во весь экран с наездом» камера ведёт к лицу, " +
+                                "если оно есть на снимке",
+                            checked = settings.faceFocus,
+                            onChange = onFaceFocusChange
+                        )
+                    }
+                }
+                Tab.FILTER -> {
+                    item {
+                        SwitchRow(
+                            title = "Пропускать похожие снимки серии",
+                            subtitle = "Из десяти кадров, снятых подряд с одной точки, за цикл показывается один. " +
+                                "Похожесть считается по отпечатку картинки, серия — та же папка и полторы " +
+                                "минуты по времени съёмки. Отпечатки досчитываются постепенно",
+                            checked = settings.skipSimilar,
+                            onChange = onSkipSimilarChange
+                        )
+                    }
+                    item(key = "quality") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionTitle("Качество")
+                            SwitchRow(
+                                "Не показывать неудачные кадры",
+                                "Смазанные, слишком тёмные и пересвеченные пропускаются. Пороги осторожные: портрет с размытым " +
+                                    "фоном остаётся",
+                                settings.skipPoor
+                            ) { v -> onEdit { setSkipPoor(v) } }
+                        }
+                    }
+                    item(key = "filter") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionTitle("Что не пускать на экран")
+
+                            SwitchRow(
+                                "Скриншоты, загрузки, мессенджеры", null,
+                                settings.skipJunkFolders, onSkipJunkFoldersChange
                             )
-                            LabeledField("Токен", "y0_...", token, isPassword = true) { token = it }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Text(
-                                    if (token.isBlank()) "Токен не введён" else "Введено символов: ${token.length}",
-                                    color = Color.White.copy(alpha = 0.5f), fontSize = 14.sp
+                            SwitchRow(
+                                "Картинки PNG и WebP", null,
+                                settings.skipPng, onSkipPngChange
+                            )
+                            StepperRow(
+                                title = "Минимальное разрешение",
+                                caption = if (settings.minMegapixels < 0.1f) "Без ограничения"
+                                else "Меньше ${"%.1f".format(settings.minMegapixels)} Мп не показывать",
+                                value = if (settings.minMegapixels < 0.1f) "выкл"
+                                else "${"%.1f".format(settings.minMegapixels)} Мп",
+                                onPrev = { onMinMegapixelsChange((settings.minMegapixels - 0.5f).coerceAtLeast(0f)) },
+                                onNext = { onMinMegapixelsChange((settings.minMegapixels + 0.5f).coerceAtMost(12f)) }
+                            )
+                            StepperRow(
+                                title = "Минимальный вес файла",
+                                value = if (settings.minFileSizeKb == 0) "выкл" else "${settings.minFileSizeKb} КБ",
+                                onPrev = { onMinFileSizeChange((settings.minFileSizeKb - 100).coerceAtLeast(0)) },
+                                onNext = { onMinFileSizeChange((settings.minFileSizeKb + 100).coerceAtMost(5000)) }
+                            )
+                            StepperRow(
+                                title = "Предельная вытянутость кадра",
+                                caption = if (settings.maxAspectRatio <= 1f) "Без ограничения"
+                                else "Отсекает штрихкоды и длинные скриншоты",
+                                value = if (settings.maxAspectRatio <= 1f) "выкл"
+                                else "${"%.2f".format(settings.maxAspectRatio)}:1",
+                                onPrev = {
+                                    onMaxAspectChange(
+                                        if (settings.maxAspectRatio <= 1.25f) 0f
+                                        else settings.maxAspectRatio - 0.25f
+                                    )
+                                },
+                                onNext = {
+                                    onMaxAspectChange(
+                                        if (settings.maxAspectRatio < 1.25f) 1.25f
+                                        else (settings.maxAspectRatio + 0.25f).coerceAtMost(5f)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    item(key = "recent") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionTitle("Приоритет новых снимков")
+
+                            val share = PhotoPicker.medianShare(settings.recencyBias)
+                            StepperRow(
+                                title = "Насколько новые важнее старых",
+                                caption = if (settings.recencyBias <= 1.05f)
+                                    "Отключено: все снимки одинаково часто"
+                                else
+                                    "Половина показов — самые свежие ${(share * 100).roundToInt()}% коллекции",
+                                value = if (settings.recencyBias <= 1.05f) "выкл"
+                                else "%.1f".format(settings.recencyBias),
+                                onPrev = { onRecencyBiasChange((settings.recencyBias - 0.5f).coerceAtLeast(1f)) },
+                                onNext = { onRecencyBiasChange((settings.recencyBias + 0.5f).coerceAtMost(6f)) }
+                            )
+
+                            StepperRow(
+                                title = "Доля показов для новинок",
+                                caption = if (settings.freshBoost < 0.01f) "Отключено"
+                                else "Каждый ${(1f / settings.freshBoost).roundToInt()}-й кадр — снимок, " +
+                                    "который рамка ещё не показывала",
+                                value = "${(settings.freshBoost * 100).roundToInt()}%",
+                                onPrev = { onFreshBoostChange((settings.freshBoost - 0.05f).coerceAtLeast(0f)) },
+                                onNext = { onFreshBoostChange((settings.freshBoost + 0.05f).coerceAtMost(0.6f)) }
+                            )
+
+                            StepperRow(
+                                title = "Снимок считается новым",
+                                value = "${settings.freshWindowDays} дн.",
+                                onPrev = { onFreshWindowChange((settings.freshWindowDays - 7).coerceAtLeast(1)) },
+                                onNext = { onFreshWindowChange((settings.freshWindowDays + 7).coerceAtMost(180)) }
+                            )
+
+                            StepperRow(
+                                title = "Не повторять снимок",
+                                value = if (settings.repeatCooldownDays == 0) "выкл"
+                                else "${settings.repeatCooldownDays} дн.",
+                                onPrev = { onRepeatCooldownChange((settings.repeatCooldownDays - 7).coerceAtLeast(0)) },
+                                onNext = { onRepeatCooldownChange((settings.repeatCooldownDays + 7).coerceAtMost(365)) }
+                            )
+                        }
+                    }
+                    item(key = "memories") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionTitle("В этот день")
+                            StepperRow(
+                                title = "Снимки этого дня прошлых лет",
+                                caption = if (settings.memoriesShare == 0) "Выключено"
+                                else "Примерно каждый ${maxOf(1, 100 / settings.memoriesShare)}-й кадр — снятый в этот же день " +
+                                    "в прошлые годы, с подписью «3 года назад» у даты",
+                                value = if (settings.memoriesShare == 0) "выкл" else "${settings.memoriesShare}%",
+                                onPrev = { onEdit { setMemoriesShare(settings.memoriesShare - 5) } },
+                                onNext = { onEdit { setMemoriesShare(settings.memoriesShare + 5) } }
+                            )
+                            if (settings.memoriesShare > 0) {
+                                StepperRow(
+                                    title = "«Этот день» — плюс-минус",
+                                    value = "${settings.memoriesWindowDays} дн.",
+                                    onPrev = { onEdit { setMemoriesWindowDays(settings.memoriesWindowDays - 1) } },
+                                    onNext = { onEdit { setMemoriesWindowDays(settings.memoriesWindowDays + 1) } }
                                 )
-                                // Ввод через adb дописывает к уже введённому — от склейки
-                                // двух токенов спасает только очистка.
-                                if (token.isNotBlank()) {
-                                    Button(onClick = { token = "" }) { Text("Очистить") }
-                                }
-                            }
-                            ToggleLine(
-                                "Исходные файлы вместо превью",
-                                "Превью Диска не крупнее 1920 точек и пережато — на большом экране " +
-                                    "это видно. Исходники чётче, но тяжелее для сети",
-                                settings.yandexOriginals,
-                                titleSize = 18
-                            ) { v -> onEdit { setYandexOriginals(v) } }
-                            Text(
-                                "Папка: " + settings.yandexFolder.ifBlank { "весь Диск" },
-                                color = Color.White.copy(alpha = 0.7f),
-                                fontSize = 16.sp
-                            )
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Button(onClick = { onYandexTokenChange(token) }) {
-                                    Text("Сохранить токен")
-                                }
-                                Button(onClick = { onYandexConnect(token) }) {
-                                    Text("Подключиться и выбрать папку")
-                                }
-                            }
-
-                            SourceLeftovers(
-                                configured = !settings.yandexToken.isNullOrBlank(),
-                                count = sourceCounts["yandex"] ?: 0,
-                                title = "Диска",
-                                onRemove = { onRemoveSource("yandex") }
-                            )
-                        }
-                    }
-
-                    SectionTitle("Сетевая папка")
-
-                    var host by remember { mutableStateOf(settings.smbHost) }
-                    var user by remember { mutableStateOf(settings.smbUser) }
-                    var password by remember { mutableStateOf(settings.smbPassword) }
-
-                    RowCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Папка на сетевом хранилище", color = Color.White, fontSize = 20.sp)
-                            Text(
-                                "Работает по SMB2 и SMB3. Адрес — только имя или IP, " +
-                                    "без smb:// в начале. Логин оставьте пустым для гостевого доступа. " +
-                                    "Общую папку и папку внутри неё выбирают в обзоре.",
-                                color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp
-                            )
-                            LabeledField("Адрес хранилища", "192.168.100.10", host) { host = it }
-                            LabeledField("Пользователь", "", user) { user = it }
-                            LabeledField("Пароль", "", password, isPassword = true) { password = it }
-
-                            Text(
-                                "Общая папка: " + settings.smbShare.ifBlank { "не выбрана" } +
-                                    "   ·   Папка: " + settings.smbFolder.ifBlank { "вся общая папка" },
-                                color = Color.White.copy(alpha = 0.7f),
-                                fontSize = 16.sp
-                            )
-
-                            SourceLeftovers(
-                                configured = settings.smbHost.isNotBlank() && settings.smbShare.isNotBlank(),
-                                count = sourceCounts["smb"] ?: 0,
-                                title = "сетевой папки",
-                                onRemove = { onRemoveSource("smb") }
-                            )
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Button(onClick = {
-                                    // Сохранение и обзор — одной цепочкой в Activity:
-                                    // раньше обзор стартовал сразу и на чистой
-                                    // установке читал ещё пустые настройки.
-                                    onSmbConnect(host, settings.smbShare, user, password)
-                                }) {
-                                    Text("Подключиться и выбрать папку")
-                                }
-                                Button(onClick = {
-                                    onSmbChange(host, settings.smbShare, user, password, settings.smbFolder)
-                                }) {
-                                    Text("Только сохранить")
-                                }
-                            }
-                        }
-                    }
-
-                    // 1.5: Диск на Nextcloud — работает и вне домашней сети
-                    SectionTitle("Диск (Nextcloud)")
-
-                    var ncUrl by remember { mutableStateOf(settings.ncUrl) }
-                    var ncUser by remember { mutableStateOf(settings.ncUser) }
-                    var ncPassword by remember { mutableStateOf(settings.ncPassword) }
-
-                    RowCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Фото с Диска — откуда угодно", color = Color.White, fontSize = 20.sp)
-                            Text(
-                                "Рамка читает фото через интернет, не только дома. Адрес — как в браузере, " +
-                                    "например disk.example.ru. Пароль — не основной, а пароль приложения: " +
-                                    "на Диске «Настройки → Безопасность → Создать пароль приложения». " +
-                                    "Берутся фото из выбранной папки и из всех папок внутри неё.",
-                                color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp
-                            )
-                            LabeledField("Адрес Диска", "disk.example.ru", ncUrl) { ncUrl = it }
-                            LabeledField("Имя пользователя", "", ncUser) { ncUser = it }
-                            LabeledField("Пароль приложения", "", ncPassword, isPassword = true) { ncPassword = it }
-                            ToggleLine(
-                                "Исходные файлы вместо превью",
-                                "Превью Диска до 2560 точек — лёгкое для сети. Исходники чётче, но тяжелее",
-                                settings.ncOriginals,
-                                titleSize = 18
-                            ) { v -> onEdit { setNcOriginals(v) } }
-                            Text(
-                                "Папка: " + settings.ncFolder.ifBlank { "весь Диск" },
-                                color = Color.White.copy(alpha = 0.7f),
-                                fontSize = 16.sp
-                            )
-                            SourceLeftovers(
-                                configured = settings.ncUrl.isNotBlank() && settings.ncUser.isNotBlank() &&
-                                    settings.ncPassword.isNotBlank(),
-                                count = sourceCounts["nc"] ?: 0,
-                                title = "Диска",
-                                onRemove = { onRemoveSource("nc") }
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Button(onClick = { onNcSave(ncUrl, ncUser, ncPassword, true) }) {
-                                    Text("Подключиться и выбрать папку")
-                                }
-                                Button(onClick = { onNcSave(ncUrl, ncUser, ncPassword, false) }) {
-                                    Text("Только сохранить")
-                                }
-                                if (settings.ncPassword.isNotBlank()) {
-                                    Button(onClick = {
-                                        ncPassword = ""
-                                        onNcSave(ncUrl, ncUser, "", false)
-                                    }) { Text("Отключить") }
-                                }
                             }
                         }
                     }
                 }
-            }
-        }
+                Tab.STYLE -> {
+                    item(key = "frame") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionTitle("Рама и паспарту")
+                            ChoiceRow("Рама для своих снимков", com.fotoframe.data.prefs.FrameStyle.entries.toList(),
+                                settings.framePhotos, ::frameLabel) { v -> onEdit { setFramePhotos(v) } }
+                            SwitchRow("Паспарту для своих снимков", "Светлое поле со скосом вокруг снимка, как у оформленной фотографии",
+                                settings.matPhotos) { v -> onEdit { setMatPhotos(v) } }
+                            ChoiceRow("Рама для картин музеев", com.fotoframe.data.prefs.FrameStyle.entries.toList(),
+                                settings.frameArt, ::frameLabel) { v -> onEdit { setFrameArt(v) } }
+                            SwitchRow("Паспарту для картин", null, settings.matArt) { v -> onEdit { setMatArt(v) } }
+                        }
+                    }
+                    item(key = "caption") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionTitle("Поверх снимка")
 
-        item { SectionTitle("Обслуживание") }
+                            SwitchRow("Часы", null, settings.showClock, onShowClockChange)
+                            SwitchRow("Сегодняшняя дата", null, settings.showDate, onShowDateChange)
+                            SwitchRow(
+                                "Дата съёмки",
+                                "Только настоящая, из самого снимка. Дата копирования на хранилище не показывается",
+                                settings.showPhotoDate, onShowPhotoDateChange
+                            )
+                            SwitchRow(
+                                "Где снято",
+                                "Город определяется по координатам из снимка, если они есть",
+                                settings.showLocation, onShowLocationChange
+                            )
+                            SwitchRow(
+                                "Имя файла",
+                                "Для коллекций картин это обычно название работы. Без расширения, " +
+                                    "подчёркивания заменены пробелами",
+                                settings.showFileName, onShowFileNameChange
+                            )
+                            StepperRow(
+                                title = "Имя файла и подпись картины — с задержкой",
+                                caption = if (settings.captionDelaySeconds == 0) "Появляются сразу со сменой кадра"
+                                else "Появляются через ${settings.captionDelaySeconds} с — можно успеть угадать автора",
+                                value = if (settings.captionDelaySeconds == 0) "сразу" else "${settings.captionDelaySeconds} с",
+                                onPrev = { onEdit { setCaptionDelaySeconds(prevDelay(settings.captionDelaySeconds)) } },
+                                onNext = { onEdit { setCaptionDelaySeconds(nextDelay(settings.captionDelaySeconds)) } }
+                            )
+                            StepperRow(
+                                title = "Размер надписей",
+                                caption = "Часы, дата, погода и подписи. Крупнее — для большого экрана или если смотрят издалека",
+                                value = "${(settings.textScale * 100).roundToInt()}%",
+                                onPrev = { onEdit { setTextScale(((settings.textScale * 10).roundToInt() - 1) / 10f) } },
+                                onNext = { onEdit { setTextScale(((settings.textScale * 10).roundToInt() + 1) / 10f) } }
+                            )
+                            // 1.4: цвет надписей — яркий жёлтый читается и на светлом, и на пёстром кадре
+                            ChoiceRow(
+                                "Цвет надписей (часы, дата, погода, подписи)",
+                                com.fotoframe.data.prefs.TextTint.entries.toList(),
+                                settings.textTint,
+                                { it.label }
+                            ) { v -> onEdit { setTextTint(v) } }
+                        }
+                    }
+                    item {
+                        val b = settings.backdropSaturation
+                        StepperRow(
+                            title = "Насыщенность размытого фона",
+                            caption = when {
+                                b <= 0.01f -> "Чёрно-белый фон"
+                                b < 0.5f -> "Приглушённый, почти серый"
+                                b < 0.9f -> "Приглушённый — не спорит со снимком"
+                                b < 1.2f -> "Как на снимке"
+                                else -> "Сочнее снимка, как в Fotoo"
+                            } + ". Затемнение подстраивается само: чем насыщеннее, тем светлее. " +
+                                "Действует в режиме «целиком, размытый фон» и у пар",
+                            value = "${(b * 100).toInt()}%",
+                            onPrev = { onBackdropSaturationChange((b - 0.25f).coerceAtLeast(0f)) },
+                            onNext = { onBackdropSaturationChange((b + 0.25f).coerceAtMost(1.5f)) }
+                        )
+                    }
+                    item {
+                        val z = settings.zoomStrength
+                        StepperRow(
+                            title = "Сила наезда",
+                            caption = when {
+                                z <= 1.001f -> "Наезда нет, кадр стоит неподвижно"
+                                z <= 1.10f -> "Едва заметное движение"
+                                z <= 1.20f -> "Спокойное движение"
+                                else -> "Заметный наезд"
+                            } + ". Темп задаётся интервалом смены: чем он больше, тем медленнее",
+                            value = if (z <= 1.001f) "выкл" else "+${((z - 1f) * 100).toInt()}%",
+                            onPrev = { onZoomStrengthChange((z - 0.04f).coerceAtLeast(1f)) },
+                            onNext = { onZoomStrengthChange((z + 0.04f).coerceAtMost(1.40f)) }
+                        )
+                    }
+                    item {
+                        val p = settings.zoomPace
+                        StepperRow(
+                            title = "Скорость наезда",
+                            caption = when {
+                                p >= 0.95f -> "Движение растянуто на весь показ — самое спокойное"
+                                p >= 0.65f -> "Наезд заканчивается раньше смены кадра"
+                                p >= 0.35f -> "Быстрый наезд, дальше кадр стоит крупным планом"
+                                else -> "Очень быстрый наезд в начале показа"
+                            } + ". При коротком интервале только этим и получается ускорить движение",
+                            value = "${(p * 100).toInt()}% показа",
+                            onPrev = { onZoomPaceChange((p - 0.15f).coerceAtLeast(0.15f)) },
+                            onNext = { onZoomPaceChange((p + 0.15f).coerceAtMost(1f)) }
+                        )
+                    }
 
-        // 1.3: обновления с GitHub
-        item { UpdatesCard() }
+                    item {
+                        SwitchRow(
+                            title = "Наезд и на кадрах без лица",
+                            subtitle = "Если лица в кадре нет, камера наезжает к самому заметному месту " +
+                                "снимка — горизонту, зданию, цветку; на ровном кадре — от центра. " +
+                                "Выключено — такие снимки стоят неподвижно",
+                            checked = settings.zoomWithoutFace,
+                            onChange = onZoomWithoutFaceChange
+                        )
+                    }
 
-        // 1.4: как часто список снимков обновляется сам и когда обновлялся
-        item { AutoIndexCard(settings, onEdit) }
+                    item {
+                        SwitchRow(
+                            title = "Наезд на лицо в режиме «целиком»",
+                            subtitle = "Горизонтальный снимок появляется весь, с полями, и медленно " +
+                                "увеличивается к лицу, пока поля не уйдут. Без лица кадр стоит на месте",
+                            checked = settings.fitFaceZoom,
+                            onChange = onFitFaceZoomChange
+                        )
+                    }
+                }
+                Tab.AUDIO -> {
+                    item {
+                        MusicCard(
+                            settings = settings,
+                            nowPlaying = nowPlaying,
+                            onMode = onMusicModeChange,
+                            onBrowse = onMusicBrowse,
+                            onUrl = onMusicStreamUrlChange,
+                            onVolume = onMusicVolumeChange,
+                            folders = musicFolders,
+                            onLoadFolders = onMusicFoldersLoad,
+                            onDeviceFolder = onMusicDeviceFolderChange
+                        )
+                    }
 
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Button(onClick = onReindex) { Text("Обновить список фотографий") }
-                Button(onClick = onDiagnostics) { Text("Диагностика") }
-                Button(onClick = onClose) { Text("Вернуться к показу") }
-            }
-        }
+                    if (settings.musicMode != "off") {
+                        item {
+                            SwitchRow(
+                                "Музыка в экранной заставке",
+                                "Заставка включается сама, в том числе ночью, поэтому по умолчанию она без звука",
+                                settings.musicInScreensaver
+                            ) { v -> onEdit { setMusicInScreensaver(v) } }
+                        }
+                        item {
+                            SwitchRow(
+                                "Ночной режим музыки",
+                                if (settings.musicNight) {
+                                    "С %02d:00 до %02d:00 — %s".format(
+                                        settings.musicNightFrom, settings.musicNightTo,
+                                        if (settings.musicNightVolume == 0) "музыка выключена"
+                                        else "громкость ${settings.musicNightVolume}%"
+                                    )
+                                } else "Тише или совсем без музыки в заданные часы",
+                                settings.musicNight
+                            ) { v -> onEdit { setMusicNight(v) } }
+                        }
+                        if (settings.musicNight) {
+                            item {
+                                StepperRow(
+                                    title = "Ночь начинается",
+                                    value = "%02d:00".format(settings.musicNightFrom),
+                                    onPrev = { onEdit { setMusicNightFrom(settings.musicNightFrom - 1) } },
+                                    onNext = { onEdit { setMusicNightFrom(settings.musicNightFrom + 1) } }
+                                )
+                            }
+                            item {
+                                StepperRow(
+                                    title = "Ночь заканчивается",
+                                    value = "%02d:00".format(settings.musicNightTo),
+                                    onPrev = { onEdit { setMusicNightTo(settings.musicNightTo - 1) } },
+                                    onNext = { onEdit { setMusicNightTo(settings.musicNightTo + 1) } }
+                                )
+                            }
+                            item {
+                                StepperRow(
+                                    title = "Громкость ночью",
+                                    caption = "0 — музыка ночью выключается и сама включается утром",
+                                    value = if (settings.musicNightVolume == 0) "выкл" else "${settings.musicNightVolume}%",
+                                    onPrev = { onEdit { setMusicNightVolume(settings.musicNightVolume - 5) } },
+                                    onNext = { onEdit { setMusicNightVolume(settings.musicNightVolume + 5) } }
+                                )
+                            }
+                        }
+                    }
+                }
+                Tab.SCREEN -> {
+                    item(key = "night") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionTitle("Ночь")
+                            SwitchRow(
+                                "Расписание экрана",
+                                if (settings.screenSleep) "С %02d:00 до %02d:00 рамка спит: показ стоит, NAS и Диск не трогаются".format(
+                                    settings.sleepFrom, settings.sleepTo)
+                                else "Ночью — тёмный экран, показ и загрузки стоят, утром продолжается сам",
+                                settings.screenSleep
+                            ) { v -> onEdit { setScreenSleep(v) } }
+                            if (settings.screenSleep) {
+                                StepperRow(title = "Засыпает", value = "%02d:00".format(settings.sleepFrom),
+                                    onPrev = { onEdit { setSleepFrom(settings.sleepFrom - 1) } },
+                                    onNext = { onEdit { setSleepFrom(settings.sleepFrom + 1) } })
+                                StepperRow(title = "Просыпается", value = "%02d:00".format(settings.sleepTo),
+                                    onPrev = { onEdit { setSleepTo(settings.sleepTo - 1) } },
+                                    onNext = { onEdit { setSleepTo(settings.sleepTo + 1) } })
+                                SwitchRow("Ночью тусклые часы", "Выключено — совсем чёрный экран", settings.sleepClock) { v -> onEdit { setSleepClock(v) } }
+                            }
+                        }
+                    }
+                    item(key = "screen") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SectionTitle("Экран")
+                            SwitchRow(
+                                "Защита от выгорания",
+                                "Часы, погода и подписи раз в 3 минуты чуть сдвигаются — для OLED-экранов",
+                                settings.burnInShift
+                            ) { v -> onEdit { setBurnInShift(v) } }
 
-        item {
-            RowCard {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Удалить пропавшие снимки", color = Color.White, fontSize = 20.sp)
-                    Text(
-                        "Обычное обновление не удаляет записи, если из источника исчезло " +
-                            "подозрительно много файлов — так рамка переживает выключенное " +
-                            "хранилище. Если вы сами переложили или удалили архив, " +
-                            "нажмите здесь: пропавшие записи уйдут вместе с историей показов.",
-                        color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp
-                    )
-                    Button(onClick = onReindexForce) { Text("Обновить и удалить пропавшие") }
+                            SwitchRow(
+                                "Не гасить экран",
+                                "Иначе приставка уснёт по своему таймеру",
+                                settings.keepScreenOn, onKeepScreenOnChange
+                            )
+                            AutostartCard(settings.autostart) { v -> onEdit { setAutostart(v) } }
+                            PinCard(settings.settingsPin) { pin -> onEdit { setSettingsPin(pin) } }
+                            SwitchRow(
+                                "Блокировка (планшет на подоконнике)",
+                                if (settings.settingsPin.isBlank()) "Сначала задайте ПИН-код выше"
+                                else "Приложение закрепляется на экране: «Домой» и «Недавние» не работают, выход и настройки — " +
+                                    "только по ПИН-коду. В Android должно быть включено «Закрепление приложений»",
+                                settings.kioskLock
+                            ) { v -> onEdit { setKioskLock(v) } }
+                        }
+                    }
+                    item {
+                        WeatherCard(
+                            settings = settings,
+                            cities = cities,
+                            onShowWeatherChange = onShowWeatherChange,
+                            onSearch = onCitySearch,
+                            onPick = onCityPick,
+                            onDetect = onDetectCity,
+                            onYandexKey = onYandexWeatherKeyChange,
+                            onYandexRefresh = onYandexRefreshChange,
+                            onShowCity = onShowWeatherCityChange,
+                            onShowWind = onShowWindChange,
+                            onShowPrecipHint = onShowPrecipHintChange,
+                            onEdit = onEdit,
+                            source = weatherSource
+                        )
+                    }
+                }
+                Tab.SERVICE -> {
+                    item { SectionTitle("Обслуживание") }
+
+                    // 1.3: обновления с GitHub
+                    item { UpdatesCard() }
+
+                    // 1.4: как часто список снимков обновляется сам и когда обновлялся
+                    item { AutoIndexCard(settings, onEdit) }
+
+                    item {
+                        FlowButtons {
+                            FrameButton(onClick = onReindex) { Text("Обновить список фотографий") }
+                            FrameButton(onClick = onDiagnostics) { Text("Диагностика") }
+                            FrameButton(onClick = onClose) { Text("Вернуться к показу") }
+                        }
+                    }
+
+                    item {
+                        RowCard {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Перенос настроек", color = Color.White, fontSize = 20.sp)
+                                Text(
+                                    "Переносятся настройки показа, звука и оформления. Подключения, ПИН и личные данные остаются на устройстве. " +
+                                        "На сетевом диске файл лежит в папке «_Фоторамка».",
+                                    color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp
+                                )
+                                FlowButtons {
+                                    FrameButton(onClick = { onExportSettings(true) }) { Text("Сохранить на хранилище") }
+                                    FrameButton(onClick = { onImportSettings(true) }) { Text("Загрузить с хранилища") }
+                                }
+                                FlowButtons {
+                                    FrameButton(onClick = { onExportSettings(false) }) { Text("Сохранить в файл") }
+                                    FrameButton(onClick = { onImportSettings(false) }) { Text("Загрузить из файла") }
+                                }
+                                Text(
+                                    "Файл — в папке приложения Android/data/com.fotoframe/files, переносится " +
+                                        "командами adb pull и adb push.",
+                                    color = Color.White.copy(alpha = 0.45f), fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        RowCard {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Удалить пропавшие снимки", color = Color.White, fontSize = 20.sp)
+                                Text(
+                                    "Обычное обновление не удаляет записи, если из источника исчезло " +
+                                        "подозрительно много файлов — так рамка переживает выключенное " +
+                                        "хранилище. Если вы сами переложили или удалили архив, " +
+                                        "нажмите здесь: пропавшие записи уйдут вместе с историей показов.",
+                                    color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp
+                                )
+                                FrameButton(onClick = onReindexForce) { Text("Обновить и удалить пропавшие") }
+                            }
+                        }
+                    }
+
+                    item {
+                        HiddenPhotosCard(hiddenPhotos, onUnhide, onUnhideAll, onDeleteHidden)
+                    }
                 }
             }
         }
-
-        item {
-            HiddenPhotosCard(hiddenPhotos, onUnhide, onUnhideAll, onDeleteHidden)
-        }
-    }
     }
 }
 
@@ -979,7 +1022,7 @@ private fun StatusPanel(message: String?) {
                 color = Color(0xFF9CCC65),
                 fontSize = 16.sp,
                 modifier = Modifier
-                    .heightIn(max = 220.dp)
+                    .heightIn(max = 124.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp)
             )
@@ -1085,16 +1128,16 @@ internal fun FlowButtons(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun ModeTab(text: String, active: Boolean, onClick: () -> Unit) {
+private fun ModeTab(text: String, active: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
-        Modifier
+        modifier.heightIn(min = 52.dp)
             .focusHighlight(RoundedCornerShape(10.dp))
             .background(
                 if (active) Color(0xFF3D6FE0) else Color(0xFF262A2F),
                 RoundedCornerShape(10.dp)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 12.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Text(
             text,
@@ -1163,8 +1206,8 @@ private fun WeatherCard(
                     Box(Modifier.weight(1f)) {
                         LabeledField("Город", "Санкт-Петербург", query) { query = it }
                     }
-                    Button(onClick = { onSearch(query) }) { Text("Найти") }
-                    Button(onClick = onDetect) { Text("Определить по сети") }
+                    FrameButton(onClick = { onSearch(query) }) { Text("Найти") }
+                    FrameButton(onClick = onDetect) { Text("Определить по сети") }
                 }
 
                 cities.forEach { city ->
@@ -1280,9 +1323,9 @@ private fun WeatherCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Button(onClick = { onYandexKey(yKey) }) { Text("Сохранить ключ") }
+                    FrameButton(onClick = { onYandexKey(yKey) }) { Text("Сохранить ключ") }
                     if (yKey.isNotBlank()) {
-                        Button(onClick = { yKey = ""; onYandexKey("") }) { Text("Убрать ключ") }
+                        FrameButton(onClick = { yKey = ""; onYandexKey("") }) { Text("Убрать ключ") }
                     }
                 }
 
@@ -1497,7 +1540,7 @@ private fun MusicCard(
                             " (внутри общей папки, выбранной для фотографий)",
                         color = Color.White.copy(alpha = 0.7f), fontSize = 16.sp
                     )
-                    Button(onClick = onBrowse) { Text("Выбрать папку с музыкой") }
+                    FrameButton(onClick = onBrowse) { Text("Выбрать папку с музыкой") }
                 }
                 "stream" -> {
                     Text("Готовые станции — спокойная музыка, без регистрации:",
@@ -1522,7 +1565,7 @@ private fun MusicCard(
                         }
                     }
                     LabeledField("Или свой адрес потока", "https://…/stream.mp3", url) { url = it }
-                    Button(onClick = { onUrl(url) }) { Text("Сохранить адрес") }
+                    FrameButton(onClick = { onUrl(url) }) { Text("Сохранить адрес") }
                     Text(
                         "Прямая ссылка на поток (mp3 или aac), http или https. Страницы сайтов и " +
                             "плейлисты .m3u не подходят. Адреса станций иногда меняются — если " +
@@ -1535,7 +1578,7 @@ private fun MusicCard(
                         "Папка: " + settings.musicDeviceFolder.ifBlank { "вся музыка на устройстве" },
                         color = Color.White.copy(alpha = 0.7f), fontSize = 16.sp
                     )
-                    Button(onClick = { onLoadFolders(); pickingFolder = !pickingFolder }) {
+                    FrameButton(onClick = { onLoadFolders(); pickingFolder = !pickingFolder }) {
                         Text(if (pickingFolder) "Свернуть список папок" else "Выбрать папку")
                     }
                     if (pickingFolder) {
@@ -1628,12 +1671,12 @@ private fun SourceLeftovers(
             color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp
         )
         if (armed) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { armed = false }) { Text("Нет, оставить") }
-                Button(onClick = { armed = false; onRemove() }) { Text("Да, удалить из индекса") }
+            FlowButtons {
+                FrameButton(onClick = { armed = false }) { Text("Нет, оставить") }
+                FrameButton(onClick = { armed = false; onRemove() }) { Text("Да, удалить из индекса") }
             }
         } else {
-            Button(onClick = { armed = true }) { Text("Удалить снимки $title из индекса") }
+            FrameButton(onClick = { armed = true }) { Text("Удалить снимки $title из индекса") }
         }
     }
 }
@@ -1663,7 +1706,7 @@ private fun HiddenPhotosCard(
                     color = Color.White, fontSize = 20.sp
                 )
                 if (hidden.isNotEmpty()) {
-                    Button(onClick = onUnhideAll) { Text("Вернуть все") }
+                    FrameButton(onClick = onUnhideAll) { Text("Вернуть все") }
                 }
             }
             Text(
@@ -1681,14 +1724,14 @@ private fun HiddenPhotosCard(
                             "система требует подтверждать каждый отдельно, их удаляйте с кадра.",
                         color = Color(0xFFFF8A80), fontSize = 15.sp
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Button(onClick = { armed = false }) { Text("Нет, оставить") }
-                        Button(onClick = { armed = false; onDeleteHidden() }) {
+                    FlowButtons {
+                        FrameButton(onClick = { armed = false }) { Text("Нет, оставить") }
+                        FrameButton(onClick = { armed = false; onDeleteHidden() }) {
                             Text("Да, убрать из хранилища")
                         }
                     }
                 } else {
-                    Button(onClick = { armed = true }) { Text("Удалить скрытые с хранилища") }
+                    FrameButton(onClick = { armed = true }) { Text("Удалить скрытые с хранилища") }
                 }
             }
             if (hidden.isEmpty()) {
@@ -1708,7 +1751,7 @@ private fun HiddenPhotosCard(
                             color = Color.White.copy(alpha = 0.5f), fontSize = 13.sp
                         )
                     }
-                    Button(onClick = { onUnhide(photo.id) }) { Text("Вернуть") }
+                    FrameButton(onClick = { onUnhide(photo.id) }) { Text("Вернуть") }
                 }
             }
         }
@@ -1748,24 +1791,14 @@ private fun StepperRow(
     caption: String? = null
 ) {
     RowCard {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, color = Color.White, fontSize = 20.sp)
-                if (caption != null) {
-                    Text(caption, color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp)
-                }
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(onClick = onPrev) { Text("−") }
-                Text(value, color = Color.White, fontSize = 20.sp, modifier = Modifier.width(96.dp))
-                Button(onClick = onNext) { Text("+") }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, color = Color.White, fontSize = 20.sp)
+            if (caption != null) Text(caption, color = Color(0xFFB8C5D7), fontSize = 16.sp)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                FrameButton(onClick = onPrev) { Text("−", fontSize = 24.sp) }
+                Text(value, color = Color.White, fontSize = 20.sp, modifier = Modifier.weight(1f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                FrameButton(onClick = onNext) { Text("+", fontSize = 24.sp) }
             }
         }
     }
@@ -1784,11 +1817,11 @@ private fun <T> ChoiceRow(
             Text(title, color = Color.White, fontSize = 20.sp)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 options.chunked(2).forEach { rowItems ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowButtons {
                         rowItems.forEach { option ->
                             val active = option == selected
                             Box(
-                                Modifier
+                                Modifier.heightIn(min = 50.dp)
                                     .focusHighlight(RoundedCornerShape(8.dp))
                                     .background(
                                         if (active) Color(0xFF3D6FE0) else Color(0xFF262A2F),
@@ -1853,6 +1886,7 @@ private fun ToggleLine(
                 role = Role.Switch,
                 onValueChange = onChange
             )
+            .heightIn(min = 52.dp)
             .padding(6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -1894,7 +1928,7 @@ private fun AutostartCard(enabled: Boolean, onChange: (Boolean) -> Unit) {
                         "adb shell appops set com.fotoframe SYSTEM_ALERT_WINDOW allow",
                     color = Color(0xFFFFCC80), fontSize = 14.sp
                 )
-                Button(onClick = {
+                FrameButton(onClick = {
                     val intent = android.content.Intent(
                         android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                         android.net.Uri.parse("package:" + context.packageName)
@@ -1939,12 +1973,12 @@ private fun PinCard(pin: String, onSave: (String) -> Unit) {
             LabeledField("Новый код, от 4 до 8 цифр", "", draft, isPassword = true) { v ->
                 draft = v.filter { it.isDigit() }.take(8)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { onSave(draft) }, enabled = draft.length >= 4) {
+            FlowButtons {
+                FrameButton(onClick = { onSave(draft) }, enabled = draft.length >= 4) {
                     Text(if (pin.isBlank()) "Задать код" else "Сменить код")
                 }
                 if (pin.isNotBlank()) {
-                    Button(onClick = { onSave("") }) { Text("Снять код") }
+                    FrameButton(onClick = { onSave("") }) { Text("Снять код") }
                 }
             }
         }
@@ -2031,7 +2065,7 @@ private fun UpdatesCard() {
             Text("Обновления — версия ${com.fotoframe.engine.Updater.current(context)}", color = Color.White, fontSize = 20.sp)
             Text("Новые версии приходят с GitHub: раз в день рамка проверяет и предлагает обновиться",
                 color = Color.White.copy(alpha = 0.55f), fontSize = 15.sp)
-            Button(onClick = {
+            FrameButton(onClick = {
                 result = "Проверяю…"
                 scope.launch {
                     result = when (com.fotoframe.engine.Updater.checkNow(context)) {
