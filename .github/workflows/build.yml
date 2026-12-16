@@ -4,6 +4,11 @@
 name: build
 on:
   workflow_dispatch:
+    inputs:
+      trial:
+        description: 'Пробная (pre-release): рамки её не получают'
+        type: boolean
+        default: false
 permissions:
   contents: write
 jobs:
@@ -48,4 +53,4 @@ jobs:
           # выпуск vX.Y — по нему рамки находят обновление; номер версии нужно поднимать к каждому выпуску
           if gh release view "v$V" >/dev/null 2>&1; then echo "::error::выпуск v$V уже есть — поднимите versionName"; exit 1; fi
           NOTES=$(awk 'NR>1 && /^FotoFrame [0-9]/{exit} NR>1{print}' CHANGELOG.txt)
-          gh release create "v$V" "FotoFrame-$V.apk" --title "ФотоФрейм $V" --notes "${NOTES:-ручной запуск}" --latest
+          gh release create "v$V" "FotoFrame-$V.apk" --title "ФотоФрейм $V" --notes "${NOTES:-ручной запуск}" $([ "${{ inputs.trial }}" = "true" ] && echo --prerelease || echo --latest)
