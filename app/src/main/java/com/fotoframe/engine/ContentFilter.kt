@@ -105,6 +105,8 @@ class ContentFilter(private val dao: PhotoDao) {
                         else -> null
                     }
                     r.isVideo -> MODE
+                    s.showMode == "local" && r.sourceId != "local" -> MODE
+                    s.showMode == "favorites" && r.id !in s.favorites -> MODE
                     else -> rejectReason(r, s, minPixels, minBytes)
                 }
                 val ok = reason == null

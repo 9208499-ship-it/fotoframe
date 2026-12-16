@@ -177,6 +177,8 @@ data class SlideshowSettings(
      * музеев. Не смешиваются: в режиме картин нет ни одной фотографии.
      */
     val showMode: String = "photos",
+    // Идентификаторы строк текущего индекса. Не переносить на другое устройство.
+    val favorites: Set<Long> = emptySet(),
 
     /** Музеи в режиме картин — перемешиваются между собой. Российские — через Викиданные. */
     val artRusMuseum: Boolean = true,
@@ -462,6 +464,7 @@ class SettingsStore(private val context: Context) {
         val showWeatherCity = booleanPreferencesKey("show_weather_city")
         val showWind = booleanPreferencesKey("show_wind")
         val backdropSaturation = floatPreferencesKey("backdrop_saturation")
+        val favorites = androidx.datastore.preferences.core.stringSetPreferencesKey("favorites")
         val showMode = stringPreferencesKey("show_mode")
         val artMet = booleanPreferencesKey("art_met")
         val artRusMuseum = booleanPreferencesKey("art_rusmuseum")
@@ -577,6 +580,7 @@ class SettingsStore(private val context: Context) {
             showWeatherCity = p[Keys.showWeatherCity] ?: defaults.showWeatherCity,
             showWind = p[Keys.showWind] ?: defaults.showWind,
             backdropSaturation = p[Keys.backdropSaturation] ?: defaults.backdropSaturation,
+            favorites = p[Keys.favorites].orEmpty().mapNotNull { it.toLongOrNull() }.toSet(),
             showMode = p[Keys.showMode] ?: defaults.showMode,
             artMet = p[Keys.artMet] ?: defaults.artMet,
             artRusMuseum = p[Keys.artRusMuseum] ?: defaults.artRusMuseum,
@@ -680,6 +684,12 @@ class SettingsStore(private val context: Context) {
     suspend fun setShowWeatherCity(v: Boolean) = edit { it[Keys.showWeatherCity] = v }
     suspend fun setShowWind(v: Boolean) = edit { it[Keys.showWind] = v }
     suspend fun setBackdropSaturation(v: Float) = edit { it[Keys.backdropSaturation] = v.coerceIn(0f, 1.5f) }
+    suspend fun toggleFavorite(id: Long) = edit { prefs ->
+        val saved = prefs[Keys.favorites].orEmpty()
+        val key = id.toString()
+        prefs[Keys.favorites] = if (key in saved) saved - key else saved + key
+    }
+
     suspend fun setShowMode(v: String) = edit { it[Keys.showMode] = v }
     suspend fun setArtMet(v: Boolean) = edit { it[Keys.artMet] = v }
     suspend fun setArtMuseum(id: String, v: Boolean) = edit {

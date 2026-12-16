@@ -88,7 +88,7 @@ class Indexer(
                             enabled = when {
                                 museum -> mode == "art"
                                 row.isVideo -> mode == "video"
-                                else -> mode == "photos"
+                                else -> mode == "photos" || (mode == "local" && source.id == "local")
                             }
                         )
                     })
@@ -256,15 +256,15 @@ class IndexWorker(
 
             run("local", indexer.index(app.sources.local, current.localFolder.ifBlank { "*" }))
 
-            if (current.yandexToken != null) {
+            if (current.showMode != "local" && current.yandexToken != null) {
                 run("yandex", indexer.index(app.sources.yandex, current.yandexFolder))
             }
 
-            if (current.smbHost.isNotBlank() && current.smbShare.isNotBlank()) {
+            if (current.showMode != "local" && current.smbHost.isNotBlank() && current.smbShare.isNotBlank()) {
                 run("smb", indexer.index(app.sources.smb, current.smbFolder))
             }
 
-            if (current.ncConfigured()) {
+            if (current.showMode != "local" && current.ncConfigured()) {
                 run("nc", indexer.index(app.sources.nextcloud, current.ncFolder))
             }
 

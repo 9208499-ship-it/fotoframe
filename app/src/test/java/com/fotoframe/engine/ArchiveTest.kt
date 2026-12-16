@@ -31,6 +31,21 @@ class ArchiveTest {
         assertEquals(rows.filter { it.isVideo }.map { it.id }, disabled)
     }
 
+    @Test fun selectedPhotosOnlyAndNoPrivateUrls() {
+        val photo = com.fotoframe.data.db.Photo(7, "local", "42", "private", "photo.jpg",
+            takenAt = 100000, firstSeenAt = 1, width = 300, height = 200)
+        val local = SlideshowSettings(showMode = "local")
+        assertTrue(local.acceptsSelection(photo))
+        assertFalse(local.acceptsSelection(photo.copy(sourceId = "nc")))
+        val favorites = SlideshowSettings(showMode = "favorites", favorites = setOf(7))
+        assertTrue(favorites.acceptsSelection(photo))
+        assertFalse(favorites.acceptsSelection(photo.copy(id = 8)))
+        assertFalse(favorites.acceptsSelection(photo.copy(isVideo = true)))
+        assertTrue(photoDetails(photo).contains("300 × 200"))
+        assertFalse(photoDetails(photo).contains("private"))
+        assertFalse(photoDetails(photo).contains("1970"))
+    }
+
     @Test fun sleepCrossesMidnightAndEndsOnTime() {
         val s = SlideshowSettings(screenSleep = true, sleepFrom = 23, sleepTo = 7)
         assertTrue(s.sleepingAt(23))

@@ -1075,6 +1075,15 @@ private fun LabeledField(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun FlowButtons(content: @Composable () -> Unit) {
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) { content() }
+}
+
 @Composable
 private fun ModeTab(text: String, active: Boolean, onClick: () -> Unit) {
     Box(
@@ -1335,10 +1344,20 @@ private fun ShowModeCard(
     RowCard {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Что показывать", color = Color.White, fontSize = 20.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ModeTab("Мои фотографии", settings.showMode == "photos") { onMode("photos") }
+            FlowButtons {
+                ModeTab("Все фото", settings.showMode == "photos") { onMode("photos") }
+                ModeTab("Избранное", settings.showMode == "favorites") { onMode("favorites") }
+                ModeTab("С устройства", settings.showMode == "local") { onMode("local") }
                 ModeTab("Видео", settings.showMode == "video") { onMode("video") }
-                ModeTab("Картины музеев", settings.showMode == "art") { onMode("art") }
+                ModeTab("Картины", settings.showMode == "art") { onMode("art") }
+            }
+            if (settings.showMode == "favorites") {
+                Text("Отмечайте снимки в меню кадра. Удерживайте OK или палец на фото.",
+                    color = Color.White, fontSize = 16.sp)
+            }
+            if (settings.showMode == "local") {
+                Text("Только фото из памяти и с флешки. Подключения к облакам сохраняются.",
+                    color = Color.White, fontSize = 16.sp)
             }
 
             if (settings.showMode == "video") {

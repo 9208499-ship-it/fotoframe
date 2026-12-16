@@ -3,6 +3,11 @@ package com.fotoframe.ui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -73,16 +78,18 @@ fun SlideshowScreen(
     modifier: Modifier = Modifier
 ) {
     // pointerInput(Unit) живёт весь показ — текущий масштаб и обработчик берём через UpdatedState
+    val tapNow = androidx.compose.runtime.rememberUpdatedState(onTap)
     val zoomNow = androidx.compose.runtime.rememberUpdatedState(state.zoom)
     val onDragPanNow = androidx.compose.runtime.rememberUpdatedState(onDragPan)
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(Unit) {
+            .pointerInput(state.menu != null, state.sleeping) {
+                if (state.menu != null || state.sleeping) return@pointerInput
                 detectTapGestures(
                     onLongPress = { onLongPress() },
-                    onTap = { onTap() }
+                    onTap = { tapNow.value() }
                 )
             }
             // Приложение писалось под пульт, но его ставят и на планшеты.
@@ -93,7 +100,8 @@ fun SlideshowScreen(
             // и забирает событие себе, поэтому рядом с ним свайп не
             // срабатывал вовсе. Здесь пальцы считаются вручную: один —
             // листание, два — масштаб.
-            .pointerInput(Unit) {
+            .pointerInput(state.menu != null, state.sleeping) {
+                if (state.menu != null || state.sleeping) return@pointerInput
                 val swipeThreshold = SWIPE_THRESHOLD_DP.dp.toPx()
                 val slop = viewConfiguration.touchSlop
 
@@ -294,6 +302,7 @@ fun SlideshowScreen(
                     }
             )
             ActionMenuOverlay(it, onMenuPick, Modifier.align(Alignment.Center))
+            return@Box
         }
 
         // У пары подпись левого снимка стоит слева под часами, правого —
@@ -460,6 +469,7 @@ internal fun fileTitle(name: String): String =
  * Меню действий над кадром. Управляется только с пульта: вверх/вниз —
  * выбор, OK — выполнить, «назад» — закрыть.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ActionMenuOverlay(
     menu: ActionMenu,
@@ -469,15 +479,16 @@ private fun ActionMenuOverlay(
     Column(
         modifier
             .background(Color(0xE6151719), RoundedCornerShape(16.dp))
-            .padding(24.dp)
+            .padding(16.dp)
             .width(420.dp)
+            .verticalScroll(rememberScrollState())
             // Касания по самому меню не должны доходить до затемнения
             // под ним, иначе любой промах между пунктами закрывал бы его.
             .pointerInput(Unit) { detectTapGestures { } },
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         androidx.compose.material3.Text(
-            text = if (menu.confirm) "Удалить файл из хранилища?" else "Что сделать с кадром?",
+            text = if (menu.confirm) "Удалить файл из хранилища?" else if (menu.subtitle != null) "Сведения о кадре" else "Меню кадра",
             color = if (menu.confirm) Color(0xFFFF8A80) else Color.White.copy(alpha = 0.6f),
             fontSize = 16.sp
         )
@@ -491,6 +502,10 @@ private fun ActionMenuOverlay(
         }
         menu.items.forEachIndexed { index, item ->
             val active = index == menu.selected
+            val requester = remember { BringIntoViewRequester() }
+            LaunchedEffect(active, menu.items) {
+                if (active) requester.bringIntoView()
+            }
             // Удаление подсвечивается красным, чтобы не перепутать со скрытием.
             val accent = if (item.deleteId != null && menu.confirm) {
                 Color(0xFFB3261E)
@@ -500,6 +515,8 @@ private fun ActionMenuOverlay(
             Box(
                 Modifier
                     .fillMaxWidth()
+                    .bringIntoViewRequester(requester)
+                    .heightIn(min = 52.dp)
                     .background(
                         if (active) accent else Color.Transparent,
                         RoundedCornerShape(10.dp)
@@ -517,7 +534,7 @@ private fun ActionMenuOverlay(
             }
         }
         androidx.compose.material3.Text(
-            text = if (menu.confirm) {
+            text = if (menu.confirm || menu.subtitle != null) {
                 "«Назад» или касание мимо меню — отменить"
             } else {
                 "Скрытый снимок остаётся в хранилище, вернуть его можно в настройках. " +

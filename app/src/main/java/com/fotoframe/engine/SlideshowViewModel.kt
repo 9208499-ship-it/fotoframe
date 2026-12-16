@@ -105,6 +105,7 @@ data class SlideshowState(
     val weather: Weather? = null,
 
     /** 1.3: рамка спит по расписанию экрана — чёрный экран или тусклые часы, ни показа, ни загрузок. */
+    val settingsLoaded: Boolean = false,
     val running: Boolean = false,
     val sleeping: Boolean = false
 ) {
@@ -129,6 +130,8 @@ data class MenuItem(
     val deleteId: Long? = null,
     /** Повернуть снимок на [rotateBy] градусов. Меню при этом остаётся открытым. */
     val rotateId: Long? = null,
+    val favoriteId: Long? = null,
+    val details: Boolean = false,
     val rotateBy: Int = 0
 )
 
@@ -183,6 +186,8 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Ручное обновление уже идёт — повторное нажатие не запускает второе. */
     private var indexing = false
+    private var selectionRevision = 0
+    private var changingSelection = false
 
     /**
      * Лента показанных кадров. Кнопка «влево» отматывает по ней назад,
@@ -238,7 +243,8 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
             var lastMinVideo: Int? = null
             var lastArt: Pair<String, Set<String>>? = null
             application.settingsStore.settings.collect { s ->
-                _state.value = _state.value.copy(settings = s)
+                val previous = _state.value.settings
+                _state.value = _state.value.copy(settings = s, settingsLoaded = true)
                 // Первые настройки с диска пришли — показ может собирать кадры.
                 // До этого в состоянии стояли значения по умолчанию, и первые
                 // пять кадров очереди собирались по ним: пары включены, музыка
@@ -250,7 +256,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 // держит собранные заранее: выключил пары — ещё пять
                 // кадров шли парами. Теперь очередь сбрасывается.
                 // Исходники Диска вместо превью — тоже: очередь собрана с превью.
-                val composition = listOf(s.pairPortraits, s.pairByContent, s.skipSimilar, s.yandexOriginals)
+                val composition = listOf(s.pairPortraits, s.pairByContent, s.skipSimilar, s.yandexOriginals, s.ncOriginals)
                 if (lastComposition != null && composition != lastComposition) clearQueue()
                 lastComposition = composition
 
@@ -288,9 +294,21 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 // допуск и сбросить очередь, чтобы следующий же кадр был из
                 // нового режима. Музеи, которых ещё нет в индексе, подтянуть.
                 val art = s.showMode to s.enabledMuseums()
-                if (lastArt != null && art != lastArt) {
-                    tryOrNull { filter.apply(s) }
+                val favoritesChanged = s.showMode == "favorites" && s.favorites != previous.favorites
+                if (lastArt != null && (art != lastArt || favoritesChanged)) {
+                    selectionRevision++
+                    changingSelection = true
                     clearQueue()
+                    history.clear()
+                    historyPos = -1
+                    _state.value = _state.value.copy(current = null, menu = null, message = null,
+                        inHistory = false, paused = false, zoom = 1f)
+                    try {
+                        filter.apply(s)
+                    } finally {
+                        changingSelection = false
+                        lastAdvanceAt = 0L
+                    }
                     if (s.showMode == "art") ensureMuseumsIndexed(s)
                     if (s.showMode == "video") ensureVideosIndexed()
                 } else if (lastArt == null && s.showMode == "art") {
@@ -566,7 +584,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
     /** Долгое нажатие OK: меню над текущим кадром. */
     fun openMenu() {
         val s = _state.value
-        if (s.menu != null) return
+        if (s.menu != null || s.sleeping) return
         // 1.6: показывать нечего (хранилище недоступно, папка пуста) — меню всё равно открывается,
         // с одним пунктом «Настройки»: иначе на планшете без пульта в них было не попасть.
         val slide = s.current ?: run {
@@ -602,7 +620,14 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             emptyList()
         }
-        val items = hide + remove + rotate + MenuItem("Настройки", openSettings = true) + MenuItem("Отмена")
+        val favorites = slide.photos.mapIndexedNotNull { index, photo ->
+            if (photo.isVideo || photo.sourceId in com.fotoframe.source.MUSEUM_SOURCES) return@mapIndexedNotNull null
+            val side = if (second == null) "" else if (index == 0) " · слева" else " · справа"
+            val action = if (photo.id in s.settings.favorites) "Убрать из избранного" else "В избранное"
+            MenuItem(action + side, favoriteId = photo.id)
+        }
+        val items = favorites + MenuItem("Сведения о кадре", details = true) +
+            MenuItem("Настройки", openSettings = true) + rotate + hide + remove + MenuItem("Отмена")
         _state.value = s.copy(menu = ActionMenu(items, selected = 0))
     }
 
@@ -662,6 +687,15 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         val item = m.items.getOrNull(m.selected) ?: return null
 
         when {
+            item.details -> {
+                val state = _state.value
+                val info = state.current?.photos?.joinToString("\n\n") { photoDetails(it) }
+                _state.value = state.copy(menu = ActionMenu(listOf(MenuItem("Закрыть")), subtitle = info))
+            }
+            item.favoriteId != null -> {
+                closeMenu()
+                viewModelScope.launch { application.settingsStore.toggleFavorite(item.favoriteId) }
+            }
             item.rotateId != null -> rotate(item.rotateId, item.rotateBy)
             item.photoId != null -> hide(item.photoId)
             item.deleteId != null && !m.confirm -> {
@@ -1193,7 +1227,8 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun advance() = advanceLock.withLock {
-        if (!showRunning || _state.value.settings.nightNow()) return@withLock
+        if (!showRunning || changingSelection || _state.value.settings.nightNow()) return@withLock
+        val revision = selectionRevision
         // Отсчёт с начала попытки: даже неудачная смена не должна
         // превращать цикл в плотный перебор.
         lastAdvanceAt = System.currentTimeMillis()
@@ -1224,6 +1259,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         // а человек смотрит на пустой экран.
         if (slide != null && currentId != null) warmToMemory(slide)
 
+        if (revision != selectionRevision || !showRunning || _state.value.menu != null) return@withLock
         // Время до первого кадра — главная мера скорости для рамки.
         if (slide != null && currentId == null && startedAt > 0) {
             Log.i(TAG, "Первый кадр через ${System.currentTimeMillis() - startedAt} мс после запуска")
@@ -1237,11 +1273,16 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
             val total = dao.countAll()
             val enabled = dao.countEnabled()
             val mode = _state.value.settings.showMode
+            if (revision != selectionRevision) return@withLock
             val msg = when {
                 // Идёт обход — пустота временная, найденное появится само.
                 indexing && enabled == 0 ->
                     if (mode == "video") "Собираю список роликов с хранилищ — при первом включении это несколько минут."
                     else "Обновляю список — кадры появятся, как только найдутся."
+                mode == "favorites" && enabled == 0 ->
+                    "Нет доступных избранных. Включите «Все фото» и в меню снимка нажмите «В избранное»."
+                mode == "local" && enabled == 0 ->
+                    "Выберите папку на устройстве или флешке в разделе «Источники»."
                 total == 0 ->
                     "Нет проиндексированных фотографий. Откройте настройки и выберите источник."
                 enabled == 0 ->
@@ -1273,6 +1314,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
             slide.photos.forEach { skipSeriesOf(it) }
         }
 
+        if (revision != selectionRevision || !showRunning || _state.value.menu != null) return@withLock
         history.addLast(slide)
         while (history.size > HISTORY_LIMIT) history.removeFirst()
         historyPos = -1
@@ -1307,7 +1349,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
      * при уже идущем — ничего не делает.
      */
     private fun ensureQueue() {
-        if (!showRunning || _state.value.settings.nightNow() || fillJob?.isActive == true) return
+        if (changingSelection || !showRunning || _state.value.settings.nightNow() || fillJob?.isActive == true) return
         fillJob = viewModelScope.launch {
             settingsReady.await()
             while (queue.size < queueDepth) {
@@ -1514,6 +1556,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
             break
         }
         val chosen = picked ?: picker.next(settings) ?: return null
+        if (!settings.acceptsSelection(chosen)) return null
         val source = application.sources.byId(chosen.sourceId) ?: return null
         // Место на устройстве — до записи, а не после отказа.
         tryOrNull { withContext(Dispatchers.IO) { StorageGuard.ensureRoom(application) } }
@@ -1642,6 +1685,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         // Неизменяемая копия — чтобы компилятор уверенно знал, что дальше
         // там не null, в том числе внутри лямбд ниже.
         val candidate = found ?: return null
+        if (!settings.acceptsSelection(candidate)) return null
 
         // Партнёр — не дубль первого кадра: два одинаковых снимка рядом
         // выглядят как ошибка. Проверка дешёвая, но работает только когда
@@ -1967,7 +2011,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 all += "local" to local
                 report.append("Устройство: ${local.describe()}")
 
-                if (settings.yandexToken != null) {
+                if (settings.showMode != "local" && settings.yandexToken != null) {
                     val r = indexer.index(application.sources.yandex, settings.yandexFolder, force)
                     all += "yandex" to r
                     report.append("\nЯндекс.Диск: ${r.describe()}")
@@ -1975,14 +2019,14 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                     report.append("\nЯндекс.Диск: токен не задан")
                 }
 
-                if (settings.smbHost.isNotBlank() && settings.smbShare.isNotBlank()) {
+                if (settings.showMode != "local" && settings.smbHost.isNotBlank() && settings.smbShare.isNotBlank()) {
                     val r = indexer.index(application.sources.smb, settings.smbFolder, force)
                     all += "smb" to r
                     val detail = application.sources.smb.lastError
                     report.append("\nСетевая папка: " + if (r.ok) r.describe() else (detail ?: r.error))
                 }
 
-                if (settings.ncConfigured()) {
+                if (settings.showMode != "local" && settings.ncConfigured()) {
                     val r = indexer.index(application.sources.nextcloud, settings.ncFolder, force)
                     all += "nc" to r
                     val detail = application.sources.nextcloud.lastError

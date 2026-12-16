@@ -269,8 +269,13 @@ class MainActivity : ComponentActivity() {
                         onShowModeChange = { mode ->
                             lifecycleScope.launch {
                                 store.setShowMode(mode)
-                                status = if (mode == "art") "Режим картин. Список музеев загрузится сам — это полминуты"
-                                else "Режим фотографий"
+                                status = when (mode) {
+                                    "art" -> "Загружаю картины из музеев"
+                                    "video" -> "Показ видео"
+                                    "favorites" -> "Показ избранных снимков"
+                                    "local" -> "Показ с устройства и флешки"
+                                    else -> "Показ всех фотографий"
+                                }
                             }
                         },
                         onArtMetChange = { lifecycleScope.launch { store.setArtMet(it) } },
