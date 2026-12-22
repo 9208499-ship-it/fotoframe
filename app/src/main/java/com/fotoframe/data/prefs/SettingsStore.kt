@@ -64,7 +64,35 @@ enum class FrameStyle {
 }
 
 /** 1.3: где погода: вместе с часами (как раньше) или в своём углу — не подпрыгивает от подписей кадра. */
-enum class WeatherCorner { WITH_CLOCK, TOP_LEFT, TOP_RIGHT, BOTTOM_RIGHT }
+enum class WeatherCorner { WITH_CLOCK, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
+
+/** 2.1: угол экрана для часов с датой и для сведений о снимке. */
+enum class ScreenCorner(val top: Boolean, val right: Boolean) {
+    TOP_LEFT(true, false), TOP_RIGHT(true, true), BOTTOM_LEFT(false, false), BOTTOM_RIGHT(false, true);
+
+    /** Тот же край по высоте, но слева или справа: подписи пары стоят каждая у своего снимка. */
+    fun side(right: Boolean): ScreenCorner = entries.first { it.top == top && it.right == right }
+}
+
+/** 2.1: ширина рамы и паспарту — во сколько раз шире или уже обычной. */
+enum class FrameWidth(val factor: Float) { NARROW(0.55f), MEDIUM(1f), WIDE(1.6f) }
+
+/** 2.1: сколько стены видно вокруг картины: доля экрана под картину по ширине и по высоте. */
+enum class WallMargin(val shareW: Float, val shareH: Float) { NONE(1f, 1f), SMALL(0.96f, 0.95f), NORMAL(0.90f, 0.88f) }
+
+/** 2.1: цвет стены за рамой: [lit] — под лампой, [dark] — у краёв. */
+enum class WallColor(val lit: Long, val dark: Long) {
+    DARK(0xFF3B3631, 0xFF1A1714),
+    BLACK(0xFF000000, 0xFF000000),
+    GRAY(0xFF8C8F92, 0xFF55585B),
+    BEIGE(0xFFD8CBB4, 0xFFA39478),
+    GREEN(0xFF46604F, 0xFF22332A),
+    BLUE(0xFF3F5670, 0xFF1C2938),
+    LIGHT(0xFFF3F1EC, 0xFFCBC7BE)
+}
+
+/** 2.1: рама у двух вертикальных снимков рядом: без рамы (как раньше), одна на двоих или у каждого своя. */
+enum class PairFrame { NONE, COMMON, SEPARATE }
 
 enum class FitMode {
     /** Целиком, поля закрашиваются размытым фоном из самого снимка. */
@@ -337,8 +365,14 @@ data class SlideshowSettings(
      */
     val captionDelaySeconds: Int = 0,
 
-    /** Масштаб надписей поверх кадра: часы, дата, подписи. 1.0 — как было. */
-    val textScale: Float = 1f,
+    /** 2.1: размер каждой надписи отдельно, 1.0 — обычный. До 2.1 размер был один на все. */
+    val clockScale: Float = 1f,
+    val dateScale: Float = 1f,
+    val captionScale: Float = 1f,
+
+    /** 2.1: угол часов с датой и угол сведений о снимке. */
+    val clockCorner: ScreenCorner = ScreenCorner.BOTTOM_LEFT,
+    val captionCorner: ScreenCorner = ScreenCorner.BOTTOM_LEFT,
 
     /** Музыка и в экранной заставке. По умолчанию нет: заставка включается сама, в том числе ночью. */
     val musicInScreensaver: Boolean = false,
@@ -380,6 +414,12 @@ data class SlideshowSettings(
     val matPhotos: Boolean = false,
     val frameArt: FrameStyle = FrameStyle.NONE,
     val matArt: Boolean = true,
+    /** 2.1: размеры и стена — общие для своих снимков и картин. */
+    val frameWidth: FrameWidth = FrameWidth.MEDIUM,
+    val matWidth: FrameWidth = FrameWidth.MEDIUM,
+    val wallMargin: WallMargin = WallMargin.NORMAL,
+    val wallColor: WallColor = WallColor.DARK,
+    val pairFrame: PairFrame = PairFrame.COMMON,
 
     /** 1.3: не показывать смазанные, слишком тёмные и пересвеченные снимки. */
     val skipPoor: Boolean = false,
@@ -412,8 +452,8 @@ data class SlideshowSettings(
     val forecastDays: Int = 3,
 
     /**
-     * Размер строк погоды отдельно от остальных надписей: погода длиннее
-     * часов, и в общем размере она бывала слишком крупной.
+     * Размер строк погоды. С 2.1 — сам по себе, а не поверх общего размера
+     * надписей: общего больше нет.
      */
     val weatherScale: Float = 1f,
 
@@ -513,7 +553,19 @@ class SettingsStore(private val context: Context) {
         val localFolder = stringPreferencesKey("local_folder")
         val localFolderName = stringPreferencesKey("local_folder_name")
         val captionDelaySeconds = intPreferencesKey("caption_delay_seconds")
+        /** До 2.1: общий размер надписей и размер погоды поверх него. Только читаются — см. [scaleOf]. */
         val textScale = floatPreferencesKey("text_scale")
+        val clockScale = floatPreferencesKey("clock_scale")
+        val dateScale = floatPreferencesKey("date_scale")
+        val captionScale = floatPreferencesKey("caption_scale")
+        val weatherSize = floatPreferencesKey("weather_size")
+        val clockCorner = stringPreferencesKey("clock_corner")
+        val captionCorner = stringPreferencesKey("caption_corner")
+        val frameWidth = stringPreferencesKey("frame_width")
+        val matWidth = stringPreferencesKey("mat_width")
+        val wallMargin = stringPreferencesKey("wall_margin")
+        val wallColor = stringPreferencesKey("wall_color")
+        val pairFrame = stringPreferencesKey("pair_frame")
         val musicInScreensaver = booleanPreferencesKey("music_in_screensaver")
         val musicNight = booleanPreferencesKey("music_night")
         val musicNightFrom = intPreferencesKey("music_night_from")
@@ -629,7 +681,16 @@ class SettingsStore(private val context: Context) {
             localFolder = p[Keys.localFolder] ?: defaults.localFolder,
             localFolderName = p[Keys.localFolderName] ?: defaults.localFolderName,
             captionDelaySeconds = p[Keys.captionDelaySeconds] ?: defaults.captionDelaySeconds,
-            textScale = p[Keys.textScale] ?: defaults.textScale,
+            clockScale = scaleOf(p[Keys.clockScale], p[Keys.textScale]),
+            dateScale = scaleOf(p[Keys.dateScale], p[Keys.textScale]),
+            captionScale = scaleOf(p[Keys.captionScale], p[Keys.textScale]),
+            clockCorner = enumOr(p[Keys.clockCorner], defaults.clockCorner),
+            captionCorner = enumOr(p[Keys.captionCorner], defaults.captionCorner),
+            frameWidth = enumOr(p[Keys.frameWidth], defaults.frameWidth),
+            matWidth = enumOr(p[Keys.matWidth], defaults.matWidth),
+            wallMargin = enumOr(p[Keys.wallMargin], defaults.wallMargin),
+            wallColor = enumOr(p[Keys.wallColor], defaults.wallColor),
+            pairFrame = enumOr(p[Keys.pairFrame], defaults.pairFrame),
             musicInScreensaver = p[Keys.musicInScreensaver] ?: defaults.musicInScreensaver,
             musicNight = p[Keys.musicNight] ?: defaults.musicNight,
             musicNightFrom = p[Keys.musicNightFrom] ?: defaults.musicNightFrom,
@@ -658,7 +719,7 @@ class SettingsStore(private val context: Context) {
             yandexOriginals = p[Keys.yandexOriginals] ?: defaults.yandexOriginals,
             showForecast = p[Keys.showForecast] ?: defaults.showForecast,
             forecastDays = p[Keys.forecastDays] ?: defaults.forecastDays,
-            weatherScale = p[Keys.weatherScale] ?: defaults.weatherScale,
+            weatherScale = scaleOf(p[Keys.weatherSize], p[Keys.textScale], p[Keys.weatherScale]),
             textTint = p[Keys.textTint]?.let { runCatching { TextTint.valueOf(it) }.getOrNull() } ?: defaults.textTint,
             indexEveryHours = p[Keys.indexEveryHours] ?: defaults.indexEveryHours
         )
@@ -754,7 +815,16 @@ class SettingsStore(private val context: Context) {
         it[Keys.localFolderName] = name
     }
     suspend fun setCaptionDelaySeconds(v: Int) = edit { it[Keys.captionDelaySeconds] = v.coerceIn(0, 120) }
-    suspend fun setTextScale(v: Float) = edit { it[Keys.textScale] = v.coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX) }
+    suspend fun setClockScale(v: Float) = edit { it[Keys.clockScale] = v.coerceIn(TEXT_SCALE_MIN, CLOCK_SCALE_MAX) }
+    suspend fun setDateScale(v: Float) = edit { it[Keys.dateScale] = v.coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX) }
+    suspend fun setCaptionScale(v: Float) = edit { it[Keys.captionScale] = v.coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX) }
+    suspend fun setClockCorner(v: ScreenCorner) = edit { it[Keys.clockCorner] = v.name }
+    suspend fun setCaptionCorner(v: ScreenCorner) = edit { it[Keys.captionCorner] = v.name }
+    suspend fun setFrameWidth(v: FrameWidth) = edit { it[Keys.frameWidth] = v.name }
+    suspend fun setMatWidth(v: FrameWidth) = edit { it[Keys.matWidth] = v.name }
+    suspend fun setWallMargin(v: WallMargin) = edit { it[Keys.wallMargin] = v.name }
+    suspend fun setWallColor(v: WallColor) = edit { it[Keys.wallColor] = v.name }
+    suspend fun setPairFrame(v: PairFrame) = edit { it[Keys.pairFrame] = v.name }
     suspend fun setMusicInScreensaver(v: Boolean) = edit { it[Keys.musicInScreensaver] = v }
     suspend fun setMusicNight(v: Boolean) = edit { it[Keys.musicNight] = v }
     suspend fun setMusicNightFrom(h: Int) = edit { it[Keys.musicNightFrom] = h.mod(24) }
@@ -785,7 +855,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setForecastDays(v: Int) = edit { it[Keys.forecastDays] = v.coerceIn(1, FORECAST_DAYS_MAX) }
     suspend fun setTextTint(v: TextTint) = edit { it[Keys.textTint] = v.name }
     suspend fun setIndexEveryHours(v: Int) = edit { it[Keys.indexEveryHours] = v.coerceIn(0, 24) }
-    suspend fun setWeatherScale(v: Float) = edit { it[Keys.weatherScale] = v.coerceIn(WEATHER_SCALE_MIN, WEATHER_SCALE_MAX) }
+    suspend fun setWeatherScale(v: Float) = edit { it[Keys.weatherSize] = v.coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX) }
 
     suspend fun setSmb(host: String, share: String, user: String, password: String, folder: String) =
         edit {
@@ -863,8 +933,13 @@ class SettingsStore(private val context: Context) {
         val arr = root["settings"] as? kotlinx.serialization.json.JsonArray
             ?: throw IllegalArgumentException("в файле нет настроек")
 
+        val names = arr.mapNotNull { ((it as? kotlinx.serialization.json.JsonObject)?.get("k") as? kotlinx.serialization.json.JsonPrimitive)?.content }
         var applied = 0
         context.dataStore.edit { prefs ->
+            // 2.1: размеры надписей берутся из файла целиком. Иначе файл прежней версии (один размер на всё)
+            // ничего бы не менял там, где размеры уже заданы по отдельности.
+            val sizes = listOf(Keys.textScale, Keys.weatherScale, Keys.clockScale, Keys.dateScale, Keys.captionScale, Keys.weatherSize)
+            if (sizes.any { it.name in names }) sizes.forEach { prefs.remove(it) }
             for (el in arr) {
                 val o = el as? kotlinx.serialization.json.JsonObject ?: continue
                 fun s(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content
@@ -896,13 +971,29 @@ const val YANDEX_REFRESH_MIN = 30
 const val YANDEX_REFRESH_MAX = 360
 const val YANDEX_REFRESH_STEP = 30
 
-/** Границы масштаба надписей. */
-const val TEXT_SCALE_MIN = 0.7f
+/** Границы размера надписей. Часы можно сделать намного крупнее остального. */
+const val TEXT_SCALE_MIN = 0.5f
 const val TEXT_SCALE_MAX = 2f
+const val CLOCK_SCALE_MAX = 4f
 
-/** Размер строк погоды относительно остальных надписей. */
-const val WEATHER_SCALE_MIN = 0.5f
-const val WEATHER_SCALE_MAX = 1.5f
+/**
+ * 2.1: размер надписи. Свой ещё не задан — действует тот, что стоял до обновления: общий, а у погоды
+ * общий, умноженный на её собственный ([oldOwn]).
+ */
+internal fun scaleOf(own: Float?, oldCommon: Float?, oldOwn: Float? = null): Float =
+    own ?: ((oldCommon ?: 1f) * (oldOwn ?: 1f))
+
+private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =
+    enumValues<T>().firstOrNull { it.name == name } ?: default
+
+/** 2.1: угол, в котором погода стоит на самом деле: «вместе с часами» — там же, где они. */
+fun SlideshowSettings.weatherAt(): ScreenCorner = when (weatherCorner) {
+    WeatherCorner.WITH_CLOCK -> clockCorner
+    WeatherCorner.TOP_LEFT -> ScreenCorner.TOP_LEFT
+    WeatherCorner.TOP_RIGHT -> ScreenCorner.TOP_RIGHT
+    WeatherCorner.BOTTOM_LEFT -> ScreenCorner.BOTTOM_LEFT
+    WeatherCorner.BOTTOM_RIGHT -> ScreenCorner.BOTTOM_RIGHT
+}
 
 /** Прогноз дальше пяти дней на рамке не нужен, да и точность падает. */
 const val FORECAST_DAYS_MAX = 5

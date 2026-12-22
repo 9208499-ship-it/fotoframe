@@ -126,6 +126,8 @@ data class PendingDelete(val photoId: Long, val request: android.app.PendingInte
 data class MenuItem(
     val label: String,
     val photoId: Long? = null,
+    /** 2.1: скрыть вместе с [photoId] и этот — второй снимок пары. */
+    val alsoPhotoId: Long? = null,
     val openSettings: Boolean = false,
     /** Убрать файл из хранилища. Требует подтверждения — см. [ActionMenu.confirm]. */
     val deleteId: Long? = null,
@@ -593,7 +595,8 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         val hide = if (second != null) {
             listOf(
                 MenuItem("Скрыть левый снимок", photoId = slide.photo.id),
-                MenuItem("Скрыть правый снимок", photoId = second.id)
+                MenuItem("Скрыть правый снимок", photoId = second.id),
+                MenuItem("Скрыть оба снимка", photoId = slide.photo.id, alsoPhotoId = second.id)
             )
         } else {
             listOf(MenuItem("Скрыть этот снимок", photoId = slide.photo.id))
@@ -694,7 +697,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch { application.settingsStore.toggleFavorite(item.favoriteId) }
             }
             item.rotateId != null -> rotate(item.rotateId, item.rotateBy)
-            item.photoId != null -> hide(item.photoId)
+            item.photoId != null -> hide(listOfNotNull(item.photoId, item.alsoPhotoId))
             item.deleteId != null && !m.confirm -> {
                 // Первый выбор — только спросить.
                 val slide = _state.value.current
@@ -827,22 +830,22 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Скрыть снимок из показа. Файл не трогается. Кадр, в котором он был,
-     * уходит из истории, а если он на экране — сразу следующий.
+     * Скрыть снимки из показа: один или оба у пары. Файлы не трогаются. Кадры, в которых
+     * они были, уходят из истории, а если такой на экране — сразу следующий.
      */
-    fun hide(photoId: Long) {
+    fun hide(photoIds: List<Long>) {
         viewModelScope.launch {
-            dao.setHidden(photoId, true)
+            photoIds.forEach { dao.setHidden(it, true) }
 
-            val kept = history.filterNot { it.contains(photoId) }
+            val kept = history.filterNot { slide -> photoIds.any { slide.contains(it) } }
             history.clear()
             history.addAll(kept)
             historyPos = -1
 
-            dropFromQueue(photoId)
+            photoIds.forEach { dropFromQueue(it) }
 
             val s = _state.value
-            if (s.current?.contains(photoId) == true) {
+            if (s.current?.let { slide -> photoIds.any { slide.contains(it) } } == true) {
                 _state.value = s.copy(current = null, menu = null, inHistory = false, zoom = 1f)
                 advance()
             } else {

@@ -26,6 +26,7 @@ jobs:
       - name: Виртуальная приставка
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
           IMG='system-images;android-28;android-tv;x86'
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager --install emulator platform-tools "$IMG" >/dev/null

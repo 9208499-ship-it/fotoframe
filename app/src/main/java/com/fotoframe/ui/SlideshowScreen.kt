@@ -16,6 +16,8 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +48,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.CompositionLocalProvider
+import com.fotoframe.data.db.Photo
+import com.fotoframe.data.prefs.ScreenCorner
+import com.fotoframe.data.prefs.SlideshowSettings
+import com.fotoframe.data.prefs.weatherAt
 import com.fotoframe.engine.ActionMenu
 import com.fotoframe.engine.SlideshowState
 import kotlinx.coroutines.delay
@@ -240,8 +248,7 @@ fun SlideshowScreen(
                 panY = if (isCurrent) state.panY else 0f,
                 onLoadError = { onLoadError(target.photo.id) },
                 onLoadSuccess = { onLoadSuccess(target.photo.id) },
-                frame = if (target.photo.sourceId in com.fotoframe.source.MUSEUM_SOURCES) state.settings.frameArt else state.settings.framePhotos,
-                mat = if (target.photo.sourceId in com.fotoframe.source.MUSEUM_SOURCES) state.settings.matArt else state.settings.matPhotos
+                look = frameLook(state.settings, art = target.photo.sourceId in com.fotoframe.source.MUSEUM_SOURCES)
             )
             if (flash > 0.01f) {
                 Box(Modifier.matchParentSize().background(Color.White.copy(alpha = flash)))
@@ -249,46 +256,27 @@ fun SlideshowScreen(
             }
         }
 
-        // Масштаб надписей — одной настройкой на всё, что поверх кадра.
-        val density = LocalDensity.current
-        val scaled = remember(density, state.settings.textScale) {
-            Density(density.density, density.fontScale * state.settings.textScale)
-        }
         // 1.3: защита OLED от выгорания — надписи раз в несколько минут чуть сдвигаются
         val drift = burnInDrift(state.settings.burnInShift)
-        val tint = Color(state.settings.textTint.argb)
-        CompositionLocalProvider(LocalDensity provides scaled, LocalTint provides tint) {
-            Overlay(state, Modifier.align(Alignment.BottomStart).offset(drift.first, drift.second))
+        CompositionLocalProvider(LocalTint provides Color(state.settings.textTint.argb)) {
+            Captions(state, Modifier.offset(drift.first, drift.second))
         }
 
-        // 1.3: погода в своём углу
-        val wc = state.settings.weatherCorner
-        if (wc != com.fotoframe.data.prefs.WeatherCorner.WITH_CLOCK) state.weather?.let { w ->
-            val align = when (wc) {
-                com.fotoframe.data.prefs.WeatherCorner.TOP_LEFT -> Alignment.TopStart
-                com.fotoframe.data.prefs.WeatherCorner.TOP_RIGHT -> Alignment.TopEnd
-                else -> Alignment.BottomEnd
-            }
-            CompositionLocalProvider(LocalDensity provides scaled, LocalTint provides tint) {
-                Box(Modifier.align(align).offset(drift.first, drift.second).padding(40.dp)) {
-                    WeatherBlock(w, state.settings, System.currentTimeMillis(),
-                        end = wc != com.fotoframe.data.prefs.WeatherCorner.TOP_LEFT)
-                }
-            }
-        }
-
-        if (state.zoomed) ZoomBadge(state.zoom, Modifier.align(Alignment.TopEnd))
+        // Верхние углы могут быть заняты надписями — тогда значки и сообщения встают посередине.
+        val busy = busyCorners(state)
+        val badgeAt = if (ScreenCorner.TOP_RIGHT in busy) Alignment.TopCenter else Alignment.TopEnd
+        if (state.zoomed) ZoomBadge(state.zoom, Modifier.align(badgeAt))
 
         // Пауза без значка выглядит как зависшая рамка — так и было:
         // случайное нажатие OK останавливало показ, и понять это было
         // невозможно.
         if (state.paused || state.inHistory) {
-            PauseBadge(state.inHistory, Modifier.align(Alignment.TopEnd))
+            PauseBadge(state.inHistory, Modifier.align(badgeAt))
         }
 
         // Сообщение поверх кадра — например, что снимки не загружаются.
         // Без кадра оно показывается в EmptyState.
-        state.message?.let { Notice(it, Modifier.align(Alignment.TopStart)) }
+        state.message?.let { Notice(it, Modifier.align(if (ScreenCorner.TOP_LEFT in busy) Alignment.Center else Alignment.TopStart)) }
 
         state.menu?.let {
             // Затемнение под меню: касание мимо пунктов закрывает его,
@@ -303,38 +291,50 @@ fun SlideshowScreen(
                     }
             )
             ActionMenuOverlay(it, onMenuPick, Modifier.align(Alignment.Center))
-            return@Box
-        }
-
-        // У пары подпись левого снимка стоит слева под часами, правого —
-        // в своём углу: иначе дата и место относились бы непонятно к чему.
-        slide.second?.let { right ->
-            // 1.8: погода справа внизу — подпись правого снимка уходит наверх, иначе они накладывались
-            val weatherBottomRight = state.weather != null &&
-                state.settings.weatherCorner == com.fotoframe.data.prefs.WeatherCorner.BOTTOM_RIGHT
-            CompositionLocalProvider(LocalDensity provides scaled) {
-                SecondCaption(
-                    state, right,
-                    Modifier.align(if (weatherBottomRight) Alignment.TopEnd else Alignment.BottomEnd)
-                        .offset(drift.first, drift.second)
-                )
-            }
         }
     }
 }
 
-@Composable
-private fun Overlay(state: SlideshowState, modifier: Modifier = Modifier) {
-    // У пары подписи стоят в двух нижних углах; длинные имена картин с
-    // двух сторон сходились посередине и накладывались. Ширина ограничена
-    // половиной экрана, длинное переносится и обрезается.
-    val pair = state.current?.isPair == true
-    val settings = state.settings
-    if (!settings.showClock && !settings.showDate &&
-        !settings.showPhotoDate && !settings.showLocation &&
-        !settings.showFileName && !settings.showArtCaption && state.weather == null
-    ) return
+private fun frameLook(s: SlideshowSettings, art: Boolean) = FrameLook(
+    frame = if (art) s.frameArt else s.framePhotos,
+    mat = if (art) s.matArt else s.matPhotos,
+    frameWidth = s.frameWidth, matWidth = s.matWidth, margin = s.wallMargin, wall = s.wallColor, pair = s.pairFrame
+)
 
+private fun isArt(photo: Photo) = photo.sourceId in com.fotoframe.source.MUSEUM_SOURCES
+
+/** Есть ли что написать о снимке при таких настройках. */
+private fun hasCaption(photo: Photo, s: SlideshowSettings): Boolean =
+    if (isArt(photo)) s.showArtCaption
+    else (s.showPhotoDate && photo.takenAtExact) || (s.showLocation && !photo.placeName.isNullOrBlank()) || s.showFileName
+
+/** Снимки, сведения о которых стоят в углу [corner]. У пары подпись каждого — на его стороне экрана. */
+private fun captionsAt(corner: ScreenCorner, state: SlideshowState): List<Photo> {
+    val slide = state.current ?: return emptyList()
+    val at = state.settings.captionCorner
+    val here = if (!slide.isPair) { if (corner == at) slide.photo else null } else when (corner) {
+        at.side(right = false) -> slide.photo
+        at.side(right = true) -> slide.second
+        else -> null
+    }
+    return listOfNotNull(here?.takeIf { hasCaption(it, state.settings) })
+}
+
+private fun clockAt(corner: ScreenCorner, s: SlideshowSettings) = (s.showClock || s.showDate) && s.clockCorner == corner
+
+private fun busyCorners(state: SlideshowState): Set<ScreenCorner> = ScreenCorner.entries.filterTo(HashSet()) {
+    clockAt(it, state.settings) || (state.weather != null && state.settings.weatherAt() == it) || captionsAt(it, state).isNotEmpty()
+}
+
+/**
+ * 2.1: надписи поверх кадра по углам. У часов с датой, погоды и сведений о снимке свой угол; те, что попали в
+ * один, стоят столбиком в этом порядке: сначала про «сейчас», потом про «тогда». Город погоды — в её же строке,
+ * иначе место съёмки, стоящее следом, читалось как место погоды («+15°, облачно» и под ним «Южное»).
+ */
+@Composable
+private fun BoxScope.Captions(state: SlideshowState, modifier: Modifier) {
+    val s = state.settings
+    val pair = state.current?.isPair == true
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         // Просыпаемся по границе минуты: часы переключаются точно,
@@ -345,84 +345,102 @@ private fun Overlay(state: SlideshowState, modifier: Modifier = Modifier) {
             delay(60_000 - t % 60_000 + 50)
         }
     }
+    BoxWithConstraints(Modifier.matchParentSize()) {
+        val fullW = maxWidth
+        for (corner in ScreenCorner.entries) {
+            val clock = clockAt(corner, s)
+            val weather = state.weather?.takeIf { s.weatherAt() == corner }
+            val photos = captionsAt(corner, state)
+            if (!clock && weather == null && photos.isEmpty()) continue
+            val across = corner.side(!corner.right)
+            val textAcross = captionsAt(across, state).isNotEmpty()
+            val acrossBusy = textAcross || clockAt(across, s) || (state.weather != null && s.weatherAt() == across)
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth(if (pair) 0.46f else 0.75f)
-            .padding(40.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        if (settings.showClock) {
-            Text(
-                text = timeFormat.format(Date(now)),
-                fontSize = 64.sp,
-                weight = FontWeight.Light
-            )
-        }
-        if (settings.showDate) {
-            Text(
-                text = dateFormat.format(Date(now)).replaceFirstChar { it.uppercase() },
-                fontSize = 22.sp
-            )
-        }
-        // Погода сразу под часами и датой: это про «сейчас», в отличие
-        // от подписей снимка ниже, которые про «тогда». Город — в той же
-        // строке: без него место съёмки снимка, стоящее следом, читалось
-        // как место погоды («+15°, облачно» и под ним «Южное»).
-        // 1.3: погода вместе с часами — только если не выбран отдельный угол
-        if (settings.weatherCorner == com.fotoframe.data.prefs.WeatherCorner.WITH_CLOCK) {
-            state.weather?.let { WeatherBlock(it, settings, now) }
-        }
-        val photo = state.current?.photo
-        val isArt = photo != null && photo.sourceId in com.fotoframe.source.MUSEUM_SOURCES
-        val captionReady = rememberCaptionShown(photo?.id ?: -1L, settings.captionDelaySeconds)
-        val hasPhotoCaption = photo != null && (
-            if (isArt) {
-                settings.showArtCaption
-            } else {
-                (settings.showPhotoDate && photo.takenAtExact) ||
-                    (settings.showLocation && !photo.placeName.isNullOrBlank()) ||
-                    settings.showFileName
+            Column(
+                modifier = Modifier
+                    .align(when (corner) {
+                        ScreenCorner.TOP_LEFT -> Alignment.TopStart
+                        ScreenCorner.TOP_RIGHT -> Alignment.TopEnd
+                        ScreenCorner.BOTTOM_LEFT -> Alignment.BottomStart
+                        ScreenCorner.BOTTOM_RIGHT -> Alignment.BottomEnd
+                    })
+                    .then(modifier)
+                    .padding(40.dp),
+                horizontalAlignment = if (corner.right) Alignment.End else Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (clock && s.showClock) {
+                    // Очень крупные часы на узком экране не должны выйти за край: «00:00» — около 2,75 ширины буквы.
+                    val fit = (fullW - 80.dp).value / (2.75f * CLOCK_SP * LocalDensity.current.fontScale)
+                    Scaled(minOf(s.clockScale, fit)) {
+                        Text(text = timeFormat.format(Date(now)), fontSize = CLOCK_SP.sp, weight = FontWeight.Light, oneLine = true)
+                    }
+                }
+                if (clock && s.showDate) Scaled(s.dateScale) {
+                    Text(text = dateFormat.format(Date(now)).replaceFirstChar { it.uppercase() }, fontSize = 22.sp)
+                }
+                // Вместе с часами погода держится своей половины экрана, если напротив что-то написано;
+                // в отдельном углу — как раньше, во всю ширину: строка с прогнозом длинная.
+                if (weather != null) Scaled(s.weatherScale) {
+                    Box(Modifier.widthIn(max = if (!clock) fullW else fullW * (if (pair || textAcross) HALF else WIDE) - 80.dp)) {
+                        WeatherBlock(weather, s, now, end = corner.right)
+                    }
+                }
+                for (photo in photos) {
+                    if (clock || weather != null) Spacer(Modifier.height(14.dp))
+                    Scaled(s.captionScale) {
+                        PhotoCaption(photo, s, corner.right,
+                            Modifier.widthIn(max = fullW * (if (pair || acrossBusy) HALF else WIDE) - 80.dp))
+                    }
+                }
             }
-            )
-        // Подписи снимка — отдельным блоком, с отступом от «сейчас».
-        if (hasPhotoCaption &&
-            (settings.showClock || settings.showDate || state.weather != null)
-        ) {
-            Spacer(Modifier.height(14.dp))
         }
-        if (isArt) {
+    }
+}
+
+private const val CLOCK_SP = 64f
+
+/** Доля ширины экрана под надписи одного угла: когда напротив пусто и когда нет. */
+private const val WIDE = 0.75f
+private const val HALF = 0.46f
+
+/** 2.1: свой размер надписи: меняется только шрифт, отступы остаются. */
+@Composable
+private fun Scaled(scale: Float, content: @Composable () -> Unit) {
+    val base = LocalDensity.current
+    val scaled = remember(base, scale) { Density(base.density, base.fontScale * scale) }
+    CompositionLocalProvider(LocalDensity provides scaled, content = content)
+}
+
+/** Сведения о снимке: дата съёмки, место и имя файла; у картины — автор, название и музей. */
+@Composable
+private fun PhotoCaption(photo: Photo, s: SlideshowSettings, end: Boolean, modifier: Modifier) {
+    val ready = rememberCaptionShown(photo.id, s.captionDelaySeconds)
+    val fade = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(FADE_MS))
+    val align = if (end) Alignment.End else Alignment.Start
+    Column(modifier, horizontalAlignment = align, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (isArt(photo)) {
             // Картина: «Автор — Название, год» и музей. Подписи фото
             // (дата съёмки, место, имя файла) к картинам не относятся.
-            if (settings.showArtCaption && photo != null) {
-                androidx.compose.animation.AnimatedVisibility(captionReady, enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(FADE_MS))) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) { ArtCaption(photo, settings.artRussian) }
-                }
+            androidx.compose.animation.AnimatedVisibility(ready, enter = fade) {
+                Column(horizontalAlignment = align, verticalArrangement = Arrangement.spacedBy(4.dp)) { ArtCaption(photo, s.artRussian) }
             }
-        } else {
-            // Только настоящая дата съёмки: у файлов с сетевой папки до разбора
-            // EXIF в takenAt лежит дата копирования, и её показывать не надо.
-            if (settings.showPhotoDate && photo != null && photo.takenAtExact) {
-                // 1.3: «В этот день» — к дате «3 года назад»
-                val memory = if (settings.memoriesShare > 0) com.fotoframe.engine.PhotoPicker.memoryLabel(
-                    photo.takenAt, photo.takenAtExact, settings.memoriesWindowDays) else null
-                Text(
-                    text = photoDateFormat.format(Date(photo.takenAt)) + (memory?.let { " · $it" } ?: ""),
-                    fontSize = 18.sp,
-                    alpha = 0.75f
-                )
-            }
-            if (settings.showLocation && !photo?.placeName.isNullOrBlank()) {
-                Text(
-                    text = photo!!.placeName!!,
-                    fontSize = 18.sp,
-                    alpha = 0.75f
-                )
-            }
-            if (settings.showFileName && photo != null) {
-                androidx.compose.animation.AnimatedVisibility(captionReady, enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(FADE_MS))) {
-                    Text(text = fileTitle(photo.displayName), fontSize = 18.sp, alpha = 0.75f)
-                }
+            return@Column
+        }
+        // Только настоящая дата съёмки: у файлов с сетевой папки до разбора
+        // EXIF в takenAt лежит дата копирования, и её показывать не надо.
+        if (s.showPhotoDate && photo.takenAtExact) {
+            // 1.3: «В этот день» — к дате «3 года назад»
+            val memory = if (s.memoriesShare > 0) com.fotoframe.engine.PhotoPicker.memoryLabel(
+                photo.takenAt, photo.takenAtExact, s.memoriesWindowDays) else null
+            Text(text = photoDateFormat.format(Date(photo.takenAt)) + (memory?.let { " · $it" } ?: ""), fontSize = 18.sp, alpha = 0.75f)
+        }
+        if (s.showLocation && !photo.placeName.isNullOrBlank()) {
+            Text(text = photo.placeName, fontSize = 18.sp, alpha = 0.75f)
+        }
+        if (s.showFileName) {
+            androidx.compose.animation.AnimatedVisibility(ready, enter = fade) {
+                Text(text = fileTitle(photo.displayName), fontSize = 18.sp, alpha = 0.75f)
             }
         }
     }
@@ -522,6 +540,10 @@ private fun ActionMenuOverlay(
                         if (active) accent else Color.Transparent,
                         RoundedCornerShape(10.dp)
                     )
+                    // 2.1: пункт не берёт фокус. Пока OK удерживали, повторы переводили фокус на первый пункт, и
+                    // отпускание кнопки нажимало его: меню закрывалось само, а снимок попадал в избранное.
+                    // С пульта пункты выбирает MainActivity.
+                    .focusProperties { canFocus = false }
                     // Пальцем — сразу нужный пункт, без перебора стрелками.
                     .clickable { onPick(index) }
                     .padding(horizontal = 18.dp, vertical = 12.dp)
@@ -609,46 +631,6 @@ private fun ZoomBadge(zoom: Float, modifier: Modifier = Modifier) {
             color = Color.White,
             fontSize = 18.sp
         )
-    }
-}
-
-/** Подпись второго снимка пары — у своего края экрана. */
-@Composable
-private fun SecondCaption(
-    state: SlideshowState,
-    photo: com.fotoframe.data.db.Photo,
-    modifier: Modifier = Modifier
-) {
-    val settings = state.settings
-    val isArt = photo.sourceId in com.fotoframe.source.MUSEUM_SOURCES
-    val showDate = !isArt && settings.showPhotoDate && photo.takenAtExact
-    val showPlace = !isArt && settings.showLocation && !photo.placeName.isNullOrBlank()
-    val captionReady = rememberCaptionShown(photo.id, settings.captionDelaySeconds)
-    val showName = !isArt && settings.showFileName && captionReady
-    val showArt = isArt && settings.showArtCaption && captionReady
-    if (!showDate && !showPlace && !showName && !showArt) return
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth(0.46f)
-            .padding(40.dp),
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        if (showDate) {
-            Text(
-                text = photoDateFormat.format(Date(photo.takenAt)),
-                fontSize = 18.sp,
-                alpha = 0.75f
-            )
-        }
-        if (showPlace) {
-            Text(text = photo.placeName!!, fontSize = 18.sp, alpha = 0.75f)
-        }
-        if (showName) {
-            Text(text = fileTitle(photo.displayName), fontSize = 18.sp, alpha = 0.75f)
-        }
-        if (showArt) ArtCaption(photo, settings.artRussian)
     }
 }
 
@@ -778,35 +760,29 @@ private fun WeatherBlock(w: com.fotoframe.engine.Weather, settings: com.fotofram
             delay((settings.weatherEveryMin * 60L - settings.weatherShowSec).coerceAtLeast(5) * 1000L)
         }
     }
-    val base = LocalDensity.current
-    val weatherDensity = remember(base, settings.weatherScale) {
-        Density(base.density, base.fontScale * settings.weatherScale)
-    }
     androidx.compose.animation.AnimatedVisibility(visible,
         enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(FADE_MS)),
         exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(FADE_MS))) {
-        CompositionLocalProvider(LocalDensity provides weatherDensity) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp),
-                horizontalAlignment = if (end) Alignment.End else Alignment.Start) {
-                val head = buildList {
-                    add(w.icon + "  " + (if (w.temperature > 0) "+" else "") + w.temperature + "°" +
-                        (if (settings.weatherCondition && w.description.isNotBlank()) ", " + w.description else ""))
-                    if (settings.showWind) w.windSpeed?.let { v -> add("ветер $v м/с") }
-                    if (settings.showWeatherCity && settings.weatherPlace.isNotBlank()) add(settings.weatherPlace)
-                }.joinToString(" · ")
-                val days = if (settings.showForecast) w.upcomingDays(settings.forecastDays, now) else emptyList()
-                val forecast = days.joinToString("  ") { d -> d.text() }
-                if (settings.weatherOneLine && forecast.isNotEmpty()) {
-                    Text(text = "$head    $forecast", fontSize = 22.sp, alpha = 0.85f, oneLine = true)
-                } else {
-                    Text(text = head, fontSize = 22.sp, alpha = 0.85f)
-                }
-                if (settings.showPrecipHint) {
-                    w.precipHint(now)?.let { hint -> Text(text = hint, fontSize = 20.sp, alpha = 0.8f) }
-                }
-                if (!settings.weatherOneLine && forecast.isNotEmpty()) {
-                    Text(text = forecast, fontSize = 20.sp, alpha = 0.8f, oneLine = true)
-                }
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = if (end) Alignment.End else Alignment.Start) {
+            val head = buildList {
+                add(w.icon + "  " + (if (w.temperature > 0) "+" else "") + w.temperature + "°" +
+                    (if (settings.weatherCondition && w.description.isNotBlank()) ", " + w.description else ""))
+                if (settings.showWind) w.windSpeed?.let { v -> add("ветер $v м/с") }
+                if (settings.showWeatherCity && settings.weatherPlace.isNotBlank()) add(settings.weatherPlace)
+            }.joinToString(" · ")
+            val days = if (settings.showForecast) w.upcomingDays(settings.forecastDays, now) else emptyList()
+            val forecast = days.joinToString("  ") { d -> d.text() }
+            if (settings.weatherOneLine && forecast.isNotEmpty()) {
+                Text(text = "$head    $forecast", fontSize = 22.sp, alpha = 0.85f, oneLine = true)
+            } else {
+                Text(text = head, fontSize = 22.sp, alpha = 0.85f)
+            }
+            if (settings.showPrecipHint) {
+                w.precipHint(now)?.let { hint -> Text(text = hint, fontSize = 20.sp, alpha = 0.8f) }
+            }
+            if (!settings.weatherOneLine && forecast.isNotEmpty()) {
+                Text(text = forecast, fontSize = 20.sp, alpha = 0.8f, oneLine = true)
             }
         }
     }

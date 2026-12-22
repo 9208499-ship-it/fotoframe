@@ -672,6 +672,37 @@ fun SettingsScreen(
                             ChoiceRow("Рама для картин музеев", com.fotoframe.data.prefs.FrameStyle.entries.toList(),
                                 settings.frameArt, ::frameLabel) { v -> onEdit { setFrameArt(v) } }
                             SwitchRow("Паспарту для картин", null, settings.matArt) { v -> onEdit { setMatArt(v) } }
+                            val anyFrame = settings.framePhotos != com.fotoframe.data.prefs.FrameStyle.NONE ||
+                                settings.frameArt != com.fotoframe.data.prefs.FrameStyle.NONE
+                            val anyMat = settings.matPhotos || settings.matArt
+                            if (anyFrame) ChoiceRow("Ширина рамы", com.fotoframe.data.prefs.FrameWidth.entries.toList(),
+                                settings.frameWidth, { widthLabel(it, "ая") }) { v -> onEdit { setFrameWidth(v) } }
+                            if (anyMat) ChoiceRow("Ширина паспарту", com.fotoframe.data.prefs.FrameWidth.entries.toList(),
+                                settings.matWidth, { widthLabel(it, "ое") }) { v -> onEdit { setMatWidth(v) } }
+                            if (anyFrame || anyMat) {
+                                ChoiceRow("Отступ от краёв экрана", com.fotoframe.data.prefs.WallMargin.entries.toList(),
+                                    settings.wallMargin, { when (it) {
+                                        com.fotoframe.data.prefs.WallMargin.NONE -> "Нет"
+                                        com.fotoframe.data.prefs.WallMargin.SMALL -> "Небольшой"
+                                        com.fotoframe.data.prefs.WallMargin.NORMAL -> "Обычный"
+                                    } }) { v -> onEdit { setWallMargin(v) } }
+                                ChoiceRow("Цвет стены вокруг рамы", com.fotoframe.data.prefs.WallColor.entries.toList(),
+                                    settings.wallColor, { when (it) {
+                                        com.fotoframe.data.prefs.WallColor.DARK -> "Тёмная"
+                                        com.fotoframe.data.prefs.WallColor.BLACK -> "Чёрная"
+                                        com.fotoframe.data.prefs.WallColor.GRAY -> "Серая"
+                                        com.fotoframe.data.prefs.WallColor.BEIGE -> "Бежевая"
+                                        com.fotoframe.data.prefs.WallColor.GREEN -> "Зелёная"
+                                        com.fotoframe.data.prefs.WallColor.BLUE -> "Синяя"
+                                        com.fotoframe.data.prefs.WallColor.LIGHT -> "Светлая"
+                                    } }) { v -> onEdit { setWallColor(v) } }
+                                ChoiceRow("Два вертикальных снимка рядом", com.fotoframe.data.prefs.PairFrame.entries.toList(),
+                                    settings.pairFrame, { when (it) {
+                                        com.fotoframe.data.prefs.PairFrame.NONE -> "Без рамы"
+                                        com.fotoframe.data.prefs.PairFrame.COMMON -> "Одна рама на двоих"
+                                        com.fotoframe.data.prefs.PairFrame.SEPARATE -> "Две рамы рядом"
+                                    } }) { v -> onEdit { setPairFrame(v) } }
+                            }
                         }
                     }
                     item(key = "caption") {
@@ -704,13 +735,18 @@ fun SettingsScreen(
                                 onPrev = { onEdit { setCaptionDelaySeconds(prevDelay(settings.captionDelaySeconds)) } },
                                 onNext = { onEdit { setCaptionDelaySeconds(nextDelay(settings.captionDelaySeconds)) } }
                             )
-                            StepperRow(
-                                title = "Размер надписей",
-                                caption = "Часы, дата, погода и подписи. Крупнее — для большого экрана или если смотрят издалека",
-                                value = "${(settings.textScale * 100).roundToInt()}%",
-                                onPrev = { onEdit { setTextScale(((settings.textScale * 10).roundToInt() - 1) / 10f) } },
-                                onNext = { onEdit { setTextScale(((settings.textScale * 10).roundToInt() + 1) / 10f) } }
-                            )
+                            // 2.1: у каждой надписи свой размер и угол
+                            if (settings.showClock) SizeRow("Размер часов", settings.clockScale,
+                                "До 400%. На узком экране часы не станут шире самого экрана") { v -> onEdit { setClockScale(v) } }
+                            if (settings.showDate) SizeRow("Размер сегодняшней даты", settings.dateScale) { v -> onEdit { setDateScale(v) } }
+                            SizeRow("Размер сведений о снимке", settings.captionScale,
+                                "Дата съёмки, место, имя файла, подпись картины") { v -> onEdit { setCaptionScale(v) } }
+                            if (settings.showClock || settings.showDate) ChoiceRow("Где часы и дата",
+                                com.fotoframe.data.prefs.ScreenCorner.entries.toList(), settings.clockCorner, ::cornerLabel
+                            ) { v -> onEdit { setClockCorner(v) } }
+                            ChoiceRow("Где сведения о снимке",
+                                com.fotoframe.data.prefs.ScreenCorner.entries.toList(), settings.captionCorner, ::cornerLabel
+                            ) { v -> onEdit { setCaptionCorner(v) } }
                             // 1.4: цвет надписей — яркий жёлтый читается и на светлом, и на пёстром кадре
                             ChoiceRow(
                                 "Цвет надписей (часы, дата, погода, подписи)",
@@ -1259,14 +1295,7 @@ private fun WeatherCard(
                         onNext = { onEdit { setForecastDays(settings.forecastDays + 1) } }
                     )
                 }
-                StepperRow(
-                    title = "Размер погоды",
-                    caption = "Отдельно от остальных надписей: строка погоды длинная, и в общем размере " +
-                        "она бывает слишком крупной",
-                    value = "${(settings.weatherScale * 100).roundToInt()}%",
-                    onPrev = { onEdit { setWeatherScale(((settings.weatherScale * 10).roundToInt() - 1) / 10f) } },
-                    onNext = { onEdit { setWeatherScale(((settings.weatherScale * 10).roundToInt() + 1) / 10f) } }
-                )
+                SizeRow("Размер погоды", settings.weatherScale) { v -> onEdit { setWeatherScale(v) } }
                 // 1.3: как показывать погоду
                 ChoiceRow(
                     "Где погода",
@@ -1276,6 +1305,7 @@ private fun WeatherCard(
                         com.fotoframe.data.prefs.WeatherCorner.WITH_CLOCK -> "Вместе с часами"
                         com.fotoframe.data.prefs.WeatherCorner.TOP_LEFT -> "Вверху слева"
                         com.fotoframe.data.prefs.WeatherCorner.TOP_RIGHT -> "Вверху справа"
+                        com.fotoframe.data.prefs.WeatherCorner.BOTTOM_LEFT -> "Внизу слева"
                         com.fotoframe.data.prefs.WeatherCorner.BOTTOM_RIGHT -> "Внизу справа"
                     } }
                 ) { v -> onEdit { setWeatherCorner(v) } }
@@ -2008,6 +2038,30 @@ private fun frameLabel(f: com.fotoframe.data.prefs.FrameStyle): String = when (f
     com.fotoframe.data.prefs.FrameStyle.LIGHT_WOOD -> "Светлое дерево"
     com.fotoframe.data.prefs.FrameStyle.BLACK -> "Узкая чёрная"
     com.fotoframe.data.prefs.FrameStyle.WHITE -> "Узкая белая"
+}
+
+private fun widthLabel(w: com.fotoframe.data.prefs.FrameWidth, end: String): String = when (w) {
+    com.fotoframe.data.prefs.FrameWidth.NARROW -> "Узк$end"
+    com.fotoframe.data.prefs.FrameWidth.MEDIUM -> if (end == "ая") "Средняя" else "Среднее"
+    com.fotoframe.data.prefs.FrameWidth.WIDE -> "Широк$end"
+}
+
+private fun cornerLabel(c: com.fotoframe.data.prefs.ScreenCorner): String = when (c) {
+    com.fotoframe.data.prefs.ScreenCorner.TOP_LEFT -> "Вверху слева"
+    com.fotoframe.data.prefs.ScreenCorner.TOP_RIGHT -> "Вверху справа"
+    com.fotoframe.data.prefs.ScreenCorner.BOTTOM_LEFT -> "Внизу слева"
+    com.fotoframe.data.prefs.ScreenCorner.BOTTOM_RIGHT -> "Внизу справа"
+}
+
+/** 2.1: размер надписи, шаг 10 %; у крупных часов — 25 %, иначе до 400 % долго нажимать. */
+@Composable
+private fun SizeRow(title: String, scale: Float, caption: String? = null, onSet: (Float) -> Unit) {
+    val percent = (scale * 100).roundToInt()
+    StepperRow(
+        title = title, caption = caption, value = "$percent%",
+        onPrev = { onSet((if (percent > 200) percent - 25 else percent - 10) / 100f) },
+        onNext = { onSet((if (percent >= 200) percent + 25 else percent + 10) / 100f) }
+    )
 }
 
 /** 1.3: сколько секунд видна погода. */

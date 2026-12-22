@@ -13,7 +13,8 @@ internal object PortableSettings {
         listOf(
             "photo_order", "transition", "fit_mode", "show_mode",
             "music_mode", "frame_photos", "frame_art", "weather_corner",
-            "text_tint",
+            "text_tint", "clock_corner", "caption_corner", "frame_width", "mat_width",
+            "wall_margin", "wall_color", "pair_frame",
         ).forEach { put(it, "string") }
         listOf(
             "face_focus", "fit_face_zoom", "zoom_without_face", "skip_similar",
@@ -30,7 +31,7 @@ internal object PortableSettings {
         listOf(
             "zoom_strength", "zoom_pace", "backdrop_saturation", "recency_bias",
             "fresh_boost", "min_megapixels", "max_aspect_ratio", "text_scale",
-            "weather_scale",
+            "weather_scale", "clock_scale", "date_scale", "caption_scale", "weather_size",
         ).forEach { put(it, "float") }
     }
 

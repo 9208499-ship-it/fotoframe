@@ -99,4 +99,59 @@ class RemoteOkTest {
         runBlocking { app.settingsStore.toggleFavorite(id) }
         waitFor("избранное убрано") { vm.state.value.settings.favorites.isEmpty() }
     }
+
+    /** Экран «Оформление»: новые строки на месте, снимки — в артефакт. */
+    @Test fun styleSettings() {
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        SystemClock.sleep(1500)
+        runBlocking { app.settingsStore.setMatPhotos(true) }
+        click("Оформление")
+        val dir = java.io.File(app.getExternalFilesDir(null), "shots").apply { mkdirs() }
+        val want = mutableSetOf("Ширина паспарту", "Отступ от краёв экрана", "Цвет стены вокруг рамы",
+            "Два вертикальных снимка рядом", "Размер часов", "Размер сведений о снимке", "Где часы и дата", "Где сведения о снимке")
+        for (i in 0..14) {
+            SystemClock.sleep(500)
+            want.removeAll { text -> find(text) != null }
+            ins.uiAutomation.takeScreenshot().let { b ->
+                java.io.File(dir, "настройки_%02d.jpg".format(i)).outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, it) }
+            }
+            if (want.isEmpty()) break
+            val list = nodes().filter { it.isScrollable }
+                .maxByOrNull { n -> android.graphics.Rect().also { n.getBoundsInScreen(it) }.height() }
+            list?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        }
+        runBlocking { app.settingsStore.setMatPhotos(false) }
+        assertEquals("нет строк в настройках", emptySet<String>(), want)
+    }
+
+    @Test fun hideBothOfPair() {
+        val dao = app.database.photoDao()
+        val a = TestPhotos.make(app, "В", 900, 1200, Color.GRAY).copy(id = 901)
+        val b = TestPhotos.make(app, "Г", 900, 1200, Color.DKGRAY).copy(id = 902)
+        val ids = listOf(901L, 902L)
+        runBlocking { dao.insertAll(listOf(a, b)) }
+        ins.runOnMainSync { vm.hide(ids) }
+        waitFor("оба скрыты") { runBlocking { ids.all { dao.photoById(it)!!.hidden } } }
+        assertNotNull(vm.state.value.current)
+        runBlocking { ids.forEach { dao.deleteById(it) } }
+    }
+
+    private fun nodes(): List<android.view.accessibility.AccessibilityNodeInfo> {
+        val all = ArrayList<android.view.accessibility.AccessibilityNodeInfo>()
+        fun walk(n: android.view.accessibility.AccessibilityNodeInfo?) {
+            n ?: return; all += n; for (i in 0 until n.childCount) walk(n.getChild(i))
+        }
+        walk(ins.uiAutomation.rootInActiveWindow)
+        return all
+    }
+
+    private fun find(text: String) = nodes().firstOrNull { it.text?.toString() == text }
+
+    private fun click(text: String) {
+        waitFor("«$text»") { find(text) != null }
+        var n = find(text)
+        while (n != null && !n.isClickable) n = n.parent
+        checkNotNull(n) { "«$text» не нажимается" }.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+        SystemClock.sleep(700)
+    }
 }
