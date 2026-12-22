@@ -31,6 +31,7 @@ android {
         targetSdk = 34
         versionCode = 28
         versionName = "2.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -151,4 +152,8 @@ dependencies {
 
     // Тесты чистой логики: даты из имён, смещение выборки, кадрирование.
     testImplementation("junit:junit:4.13.2")
+    // Проверки на виртуальной приставке (.github/workflows/check.yml): пульт и вид кадра.
+    androidTestImplementation("androidx.test:runner:1.5.2")
+    androidTestImplementation("androidx.test:core:1.5.0")
+    androidTestImplementation("androidx.test.ext:junit:1.1.5")
 }

@@ -1,0 +1,53 @@
+# Проверка на виртуальной ТВ-приставке: тесты логики, пульт, снимки экрана. Ключей и выпусков не касается.
+name: check
+on:
+  workflow_dispatch:
+  push:
+    branches: ['v2.*']
+permissions:
+  contents: read
+jobs:
+  tv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Доступ к KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Сборка и тесты логики
+        run: chmod +x gradlew && ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest --no-daemon
+      - name: Виртуальная приставка
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          IMG='system-images;android-28;android-tv;x86'
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install emulator platform-tools "$IMG" >/dev/null
+          echo no | avdmanager create avd -n tv -k "$IMG" -d tv_1080p --force
+          nohup emulator -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 >emu.log 2>&1 &
+          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          sleep 15
+          adb shell getprop ro.build.version.release
+          adb install -r -g app/build/outputs/apk/debug/app-debug.apk
+          adb install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb logcat -c
+          adb shell am instrument -w com.fotoframe.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
+          adb logcat -d > logcat.txt || true
+          adb pull /sdcard/Android/data/com.fotoframe/files/shots shots || true
+          grep -q '^OK (' result.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: check
+          path: |
+            result.txt
+            logcat.txt
+            emu.log
+            shots
+          retention-days: 7
