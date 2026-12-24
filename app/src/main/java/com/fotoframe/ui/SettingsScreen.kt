@@ -50,6 +50,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.fotoframe.engine.City
 import com.fotoframe.data.prefs.FitMode
+import com.fotoframe.data.prefs.label
 import com.fotoframe.data.prefs.YANDEX_REFRESH_STEP
 import com.fotoframe.data.prefs.YANDEX_REFRESH_MAX
 import com.fotoframe.data.prefs.YANDEX_REFRESH_MIN

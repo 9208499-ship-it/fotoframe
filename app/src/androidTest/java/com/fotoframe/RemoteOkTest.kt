@@ -167,6 +167,27 @@ class RemoteOkTest {
         val dir = java.io.File(app.getExternalFilesDir(null), "shots").apply { mkdirs() }
         val want = mutableSetOf("Выходные отдельно", "Будни, 2-й показ: конец — 23:45", "Выходные, 1-й показ: начало — 00:00",
             "Выходные: второй показ за день", "Пока рамка спит — тусклые часы")
+        // с пульта: фокус на кнопке, OK меняет время, вправо — соседняя кнопка, вниз — следующая строка
+        fun focused() = nodes().firstOrNull { it.isFocused }
+        fun start() = vm.state.value.settings.showWeekday[0].from
+        waitFor("строка времени") {
+            val ready = find("Будни, 1-й показ: начало — 00:00") != null && find("− час") != null
+            if (!ready) press(KeyEvent.KEYCODE_DPAD_DOWN)
+            ready
+        }
+        var tries = 0
+        while (start() == 0 && tries++ < 12) {
+            // OK только на кнопке времени, иначе переключились бы соседние строки
+            val f = focused()
+            val label = f?.let { n -> (0 until n.childCount).mapNotNull { n.getChild(it)?.text?.toString() } + listOfNotNull(n.text?.toString()) }.orEmpty()
+            if (label.any { it == "− час" }) press(KeyEvent.KEYCODE_DPAD_CENTER) else press(KeyEvent.KEYCODE_DPAD_DOWN)
+            SystemClock.sleep(400)
+        }
+        assertEquals(23 * 60, start())
+        press(KeyEvent.KEYCODE_DPAD_RIGHT); press(KeyEvent.KEYCODE_DPAD_CENTER)
+        waitFor("− 15 минут") { start() == 22 * 60 + 45 }
+        press(KeyEvent.KEYCODE_DPAD_DOWN); press(KeyEvent.KEYCODE_DPAD_CENTER)
+        waitFor("следующая строка") { vm.state.value.settings.showWeekday[0].let { it.from == 22 * 60 + 45 && it.to != 0 } }
         for (i in 0..9) {
             SystemClock.sleep(500)
             want.removeAll { text -> find(text) != null }

@@ -972,8 +972,8 @@ class SettingsStore(private val context: Context) {
             val sizes = listOf(Keys.textScale, Keys.weatherScale, Keys.clockScale, Keys.dateScale, Keys.captionScale, Keys.weatherSize)
             if (sizes.any { it.name in names }) sizes.forEach { prefs.remove(it) }
             // 2.2: расписание — тоже целиком: в файле прежней версии только часы сна
-            val times = listOf(Keys.showWeekday, Keys.showWeekend, Keys.weekendApart)
-            if ((times + Keys.sleepFrom + Keys.sleepTo).any { it.name in names }) times.forEach { prefs.remove(it) }
+            val times = listOf(Keys.showWeekday, Keys.showWeekend, Keys.weekendApart, Keys.sleepFrom, Keys.sleepTo)
+            if (times.any { it.name in names }) times.forEach { prefs.remove(it) }
             for (el in arr) {
                 val o = el as? kotlinx.serialization.json.JsonObject ?: continue
                 fun s(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content

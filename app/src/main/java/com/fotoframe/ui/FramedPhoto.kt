@@ -59,13 +59,19 @@ fun Wall(wall: WallColor, photo: String, modifier: Modifier = Modifier) {
             drawRect(Brush.radialGradient(listOf(Color(wall.lit), Color(wall.dark)),
                 center = Offset(size.width / 2, size.height * 0.42f), radius = size.maxDimension * 0.75f))
         }
-        if (wall == WallColor.PHOTO && photo.isNotBlank()) AsyncImage(
-            model = java.io.File(LocalContext.current.filesDir, photo),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
+        if (wall == WallColor.PHOTO) WallPhoto(photo)
     }
+}
+
+/** Само фото стены: пока не загрузилось, видно то, что под ним. */
+@Composable
+private fun WallPhoto(photo: String) {
+    if (photo.isNotBlank()) AsyncImage(
+        model = java.io.File(LocalContext.current.filesDir, photo),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize()
+    )
 }
 
 internal data class Box4(val x: Float, val y: Float, val w: Float, val h: Float)
@@ -127,7 +133,8 @@ fun FramedPhoto(
     val shots = if (slide.isPair) listOf(slide.photo to slide.displayUrl, slide.second!! to slide.secondUrl!!)
     else listOf(slide.photo to slide.displayUrl)
     BoxWithConstraints(modifier.fillMaxSize()) {
-        if (ownWall) Wall(look.wall, look.wallPhoto)
+        // Под своим фото та же стена уже лежит под кадрами: цвет поверх неё мигнул бы, пока копия грузится.
+        if (ownWall) { if (look.wall == WallColor.PHOTO) WallPhoto(look.wallPhoto) else Wall(look.wall, "") }
         // Пропорции из индекса; у файла с хранилища их может не быть — тогда их сообщит загрузчик, а до того 3:2.
         val real = remember(shots.map { it.first.id }) { mutableStateMapOf<Int, Float>() }
         val aspects = shots.mapIndexed { i, (photo, _) ->

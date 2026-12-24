@@ -394,6 +394,8 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                         music.stop()
                     } else {
                         startWeather()
+                        // 2.2: при коротком показе ежечасный обход может раз за разом попадать на сон
+                        reindexIfStale(s.settings.indexEveryHours * 3_600_000L)
                         if (s.settings.showMode == "art") ensureMuseumsIndexed(s.settings)
                         applyMusic()
                         advance()
@@ -841,19 +843,20 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
     private fun makeWall(photoId: Long) {
         val slide = _state.value.current?.takeIf { it.photo.id == photoId } ?: return closeMenu()
         closeMenu()
-        viewModelScope.launch {
+        if (wallJob?.isActive == true) return // прежняя стена ещё сохраняется
+        wallJob = viewModelScope.launch {
             val file = tryOrNull { saveWall(slide.photo, slide.displayUrl) }
-            if (file == null) {
+            val stored = file != null && tryOrNull { application.settingsStore.setWallPhoto(file.name) } != null
+            if (file == null || !stored) {
+                file?.delete()
                 _state.value = _state.value.copy(message = "Не удалось сохранить фото стены")
             } else {
-                application.settingsStore.setWallPhoto(file.name)
                 withContext(Dispatchers.IO) {
                     file.parentFile?.listFiles { f -> f.name.startsWith(WALL_PREFIX) && f.name != file.name }?.forEach { it.delete() }
                 }
+                tryOrNull { hide(listOf(photoId)).join() }
                 val s = _state.value.settings
-                val framed = s.matPhotos || s.matArt || s.framePhotos != com.fotoframe.data.prefs.FrameStyle.NONE ||
-                    s.frameArt != com.fotoframe.data.prefs.FrameStyle.NONE
-                hide(listOf(photoId)).join()
+                val framed = s.matPhotos || s.framePhotos != com.fotoframe.data.prefs.FrameStyle.NONE
                 _state.value = _state.value.copy(
                     message = if (framed) "Стена готова. Вернуть цвет можно в разделе «Оформление»"
                     else "Стена сохранена. Чтобы её увидеть, включите раму в разделе «Оформление»"
@@ -863,17 +866,15 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var wallJob: Job? = null
+
+    /** Копия не больше экрана по длинной стороне — и у панорамы, и у снимка с неизвестными размерами. */
     private suspend fun saveWall(photo: Photo, url: String): java.io.File? {
         val screen = application.resources.displayMetrics
-        val long = maxOf(screen.widthPixels, screen.heightPixels).coerceAtMost(WALL_MAX_PX)
-        val short = minOf(screen.widthPixels, screen.heightPixels).coerceAtMost(WALL_MAX_PX)
-        // Больше экрана не нужно. Узкую панораму вписываем: заполнив экран по высоте, она заняла бы всю память.
-        val panorama = photo.width > 0 && photo.height > 0 &&
-            maxOf(photo.width, photo.height) > 2.5f * minOf(photo.width, photo.height)
-        val portrait = (screen.heightPixels > screen.widthPixels) != (photo.rotation % 180 != 0)
-        val req = ImageRequest.Builder(application).data(url)
-            .size(if (portrait) short else long, if (portrait) long else short)
-            .scale(if (panorama) coil.size.Scale.FIT else coil.size.Scale.FILL)
+        val side = maxOf(screen.widthPixels, screen.heightPixels).coerceIn(1, WALL_MAX_PX)
+        val req = ImageRequest.Builder(application).data(url).size(side, side)
+            .scale(coil.size.Scale.FIT).precision(coil.size.Precision.INEXACT)
+            .memoryCachePolicy(coil.request.CachePolicy.DISABLED)
             .allowHardware(false).build()
         val r = application.imageLoader.execute(req) as? coil.request.SuccessResult ?: return null
         val loaded = (r.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return null

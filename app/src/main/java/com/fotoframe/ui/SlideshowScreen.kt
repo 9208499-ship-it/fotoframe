@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -206,7 +207,13 @@ fun SlideshowScreen(
 
         // 2.2: своё фото стены лежит под кадрами и не двигается: меняются только рамы, как на настоящей стене.
         val wallPhoto = state.settings.wallColor == com.fotoframe.data.prefs.WallColor.PHOTO
-        if (wallPhoto) Wall(state.settings.wallColor, state.settings.wallPhoto)
+        // Кадрам без рамы стена не нужна: при растворении она просвечивала бы между ними.
+        if (wallPhoto) {
+            val shown = frameLook(state.settings, isArt(slide.photo)).frames(slide, 1f)
+            val alpha by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f,
+                androidx.compose.animation.core.tween(state.settings.transitionMillis), label = "wall")
+            Wall(state.settings.wallColor, state.settings.wallPhoto, Modifier.graphicsLayer { this.alpha = alpha })
+        }
 
         AnimatedContent(
             targetState = slide,

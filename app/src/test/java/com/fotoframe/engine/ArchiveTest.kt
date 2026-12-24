@@ -71,10 +71,10 @@ class ArchiveTest {
     }
 
     @Test fun sleepCrossesMidnightAndEndsOnTime() {
-        val s = SlideshowSettings(screenSleep = true, sleepFrom = 23, sleepTo = 7)
-        assertTrue(s.sleepingAt(23))
-        assertTrue(s.sleepingAt(0))
-        assertFalse(s.sleepingAt(7))
-        assertFalse(s.copy(sleepTo = 23).sleepingAt(23))
+        fun at(hour: Int) = java.util.GregorianCalendar(2026, java.util.Calendar.DECEMBER, 24, hour, 0)
+        val s = SlideshowSettings(screenSleep = true, showWeekday = listOf(com.fotoframe.data.prefs.ShowSpan(7 * 60, 23 * 60)))
+        assertTrue(s.sleepingAt(at(23)))
+        assertTrue(s.sleepingAt(at(0)))
+        assertFalse(s.sleepingAt(at(7)))
     }
 }
