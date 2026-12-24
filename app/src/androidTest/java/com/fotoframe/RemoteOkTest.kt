@@ -165,9 +165,9 @@ class RemoteOkTest {
         SystemClock.sleep(1500)
         click("Экран и погода")
         val dir = java.io.File(app.getExternalFilesDir(null), "shots").apply { mkdirs() }
-        val want = mutableSetOf("Выходные отдельно", "Будни, 2-й показ: конец — 23:45", "Выходные, 1-й показ: начало — 00:00",
+        val want = mutableSetOf("Будни, 2-й показ: конец — 23:45", "Выходные, 1-й показ: начало — 00:00",
             "Выходные: второй показ за день", "Пока рамка спит — тусклые часы")
-        // с пульта: стрелкой вниз от переключателя — к кнопкам времени, OK меняет время, вправо — соседняя кнопка
+        // с пульта: стрелкой вниз от переключателя — к кнопкам времени, OK меняет время, влево — соседняя кнопка
         fun texts(n: android.view.accessibility.AccessibilityNodeInfo?): List<String> = if (n == null) emptyList() else
             listOfNotNull(n.text?.toString()) + (0 until n.childCount).flatMap { texts(n.getChild(it)) }
         fun focused() = texts(nodes().firstOrNull { it.isFocused })
@@ -175,17 +175,17 @@ class RemoteOkTest {
         waitFor("переключатель выходных") { find("Выходные отдельно") != null }
         val path = ArrayList<List<String>>()
         var tries = 0
-        while ("− час" !in focused() && tries++ < 25) { press(KeyEvent.KEYCODE_DPAD_DOWN); path += focused() }
+        while ("+ час" !in focused() && tries++ < 25) { press(KeyEvent.KEYCODE_DPAD_DOWN); path += focused() }
         ins.uiAutomation.takeScreenshot().let { b ->
             java.io.File(dir, "расписание_фокус.jpg").outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, it) }
         }
-        org.junit.Assert.assertTrue("стрелкой вниз не дойти до времени: $path", "− час" in focused())
+        org.junit.Assert.assertTrue("стрелкой вниз не дойти до времени: $path", "+ час" in focused())
         press(KeyEvent.KEYCODE_DPAD_CENTER)
-        waitFor("− час") { start() == 23 * 60 }
-        press(KeyEvent.KEYCODE_DPAD_RIGHT); press(KeyEvent.KEYCODE_DPAD_CENTER)
-        waitFor("− 15 минут") { start() == 22 * 60 + 45 }
+        waitFor("+ час") { start() == 60 }
+        press(KeyEvent.KEYCODE_DPAD_LEFT); press(KeyEvent.KEYCODE_DPAD_CENTER)
+        waitFor("+ 15 минут") { start() == 75 }
         press(KeyEvent.KEYCODE_DPAD_DOWN); press(KeyEvent.KEYCODE_DPAD_CENTER)
-        waitFor("следующая строка") { vm.state.value.settings.showWeekday[0].let { it.from == 22 * 60 + 45 && it.to != 0 } }
+        waitFor("следующая строка") { vm.state.value.settings.showWeekday[0].let { it.from == 75 && it.to != 0 } }
         for (i in 0..9) {
             SystemClock.sleep(500)
             want.removeAll { text -> find(text) != null }
