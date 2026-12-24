@@ -167,23 +167,21 @@ class RemoteOkTest {
         val dir = java.io.File(app.getExternalFilesDir(null), "shots").apply { mkdirs() }
         val want = mutableSetOf("Выходные отдельно", "Будни, 2-й показ: конец — 23:45", "Выходные, 1-й показ: начало — 00:00",
             "Выходные: второй показ за день", "Пока рамка спит — тусклые часы")
-        // с пульта: фокус на кнопке, OK меняет время, вправо — соседняя кнопка, вниз — следующая строка
-        fun focused() = nodes().firstOrNull { it.isFocused }
+        // с пульта: стрелкой вниз от переключателя — к кнопкам времени, OK меняет время, вправо — соседняя кнопка
+        fun texts(n: android.view.accessibility.AccessibilityNodeInfo?): List<String> = if (n == null) emptyList() else
+            listOfNotNull(n.text?.toString()) + (0 until n.childCount).flatMap { texts(n.getChild(it)) }
+        fun focused() = texts(nodes().firstOrNull { it.isFocused })
         fun start() = vm.state.value.settings.showWeekday[0].from
-        waitFor("строка времени") {
-            val ready = find("Будни, 1-й показ: начало — 00:00") != null && find("− час") != null
-            if (!ready) press(KeyEvent.KEYCODE_DPAD_DOWN)
-            ready
-        }
+        waitFor("переключатель выходных") { find("Выходные отдельно") != null }
+        val path = ArrayList<List<String>>()
         var tries = 0
-        while (start() == 0 && tries++ < 12) {
-            // OK только на кнопке времени, иначе переключились бы соседние строки
-            val f = focused()
-            val label = f?.let { n -> (0 until n.childCount).mapNotNull { n.getChild(it)?.text?.toString() } + listOfNotNull(n.text?.toString()) }.orEmpty()
-            if (label.any { it == "− час" }) press(KeyEvent.KEYCODE_DPAD_CENTER) else press(KeyEvent.KEYCODE_DPAD_DOWN)
-            SystemClock.sleep(400)
+        while ("− час" !in focused() && tries++ < 25) { press(KeyEvent.KEYCODE_DPAD_DOWN); path += focused() }
+        ins.uiAutomation.takeScreenshot().let { b ->
+            java.io.File(dir, "расписание_фокус.jpg").outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, it) }
         }
-        assertEquals(23 * 60, start())
+        org.junit.Assert.assertTrue("стрелкой вниз не дойти до времени: $path", "− час" in focused())
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        waitFor("− час") { start() == 23 * 60 }
         press(KeyEvent.KEYCODE_DPAD_RIGHT); press(KeyEvent.KEYCODE_DPAD_CENTER)
         waitFor("− 15 минут") { start() == 22 * 60 + 45 }
         press(KeyEvent.KEYCODE_DPAD_DOWN); press(KeyEvent.KEYCODE_DPAD_CENTER)

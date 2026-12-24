@@ -438,6 +438,10 @@ private fun PhotoCaption(photo: Photo, s: SlideshowSettings, end: Boolean, modif
     val ready = rememberCaptionShown(photo.id, s.captionDelaySeconds)
     val fade = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(FADE_MS))
     val align = if (end) Alignment.End else Alignment.Start
+    // 2.2: перенесённая строка у правого снимка тоже прижата вправо
+    val style = androidx.compose.material3.LocalTextStyle.current.copy(textAlign =
+        if (end) androidx.compose.ui.text.style.TextAlign.End else androidx.compose.ui.text.style.TextAlign.Start)
+    CompositionLocalProvider(androidx.compose.material3.LocalTextStyle provides style) {
     Column(modifier, horizontalAlignment = align, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (isArt(photo)) {
             // Картина: «Автор — Название, год» и музей. Подписи фото
@@ -463,6 +467,7 @@ private fun PhotoCaption(photo: Photo, s: SlideshowSettings, end: Boolean, modif
                 Text(text = fileTitle(photo.displayName), fontSize = 18.sp, alpha = 0.75f)
             }
         }
+    }
     }
 }
 
