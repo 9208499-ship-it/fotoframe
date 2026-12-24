@@ -156,7 +156,8 @@ class PhotoPicker(private val dao: PhotoDao) {
                 years % 10 in 2..4 && years % 100 !in 12..14 -> "года"
                 else -> "лет"
             }
-            return "$years $word назад"
+            // неразрывные пробелы: не помещается — переносится целиком, а не «3» отдельно от «года назад»
+            return "$years\u00A0$word\u00A0назад"
         }
     }
 }

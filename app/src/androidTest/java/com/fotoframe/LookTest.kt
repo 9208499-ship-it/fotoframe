@@ -38,6 +38,16 @@ class LookTest {
         val base = SlideshowSettings(showClock = true, showDate = true, showPhotoDate = true, showLocation = true,
             showFileName = true, burnInShift = false, showForecast = true, transition = Transition.entries.first())
         val wood = base.copy(framePhotos = FrameStyle.DARK_WOOD, matPhotos = true)
+        val ago = java.util.Calendar.getInstance().apply { add(java.util.Calendar.YEAR, -3) }.timeInMillis
+        // «стена»: полосы кирпичей, чтобы видеть, что фото легло под раму и не искажено
+        val wallFile = File(app.filesDir, "wall_test.jpg")
+        Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888).let { b ->
+            val c = android.graphics.Canvas(b); val p = android.graphics.Paint()
+            c.drawColor(Color.rgb(205, 200, 190)); p.color = Color.rgb(150, 85, 65)
+            for (y in 0..11) for (x in -1..12) c.drawRect(x * 160f + y % 2 * 80 + 4, y * 90f + 4, x * 160f + y % 2 * 80 + 156, y * 90f + 86, p)
+            wallFile.outputStream().use { b.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        }
+        val photoWall = wood.copy(wallColor = WallColor.PHOTO, wallPhoto = wallFile.name)
         val cases = listOf(
             Triple("01_обычный", one(wide), base),
             Triple("02_рама", one(wide), wood),
@@ -54,7 +64,12 @@ class LookTest {
             Triple("13_всё_в_одном_углу", one(wide), base.copy(clockCorner = ScreenCorner.TOP_LEFT, captionCorner = ScreenCorner.TOP_LEFT, dateScale = 1.5f, captionScale = 0.7f)),
             Triple("14_погода_и_сведения_справа", one(wide), base.copy(weatherCorner = WeatherCorner.BOTTOM_RIGHT, captionCorner = ScreenCorner.BOTTOM_RIGHT, captionScale = 1.6f)),
             Triple("15_пара_погода_справа", pair, base.copy(weatherCorner = WeatherCorner.BOTTOM_RIGHT)),
-            Triple("16_пара_подписи_сверху", pair, base.copy(captionCorner = ScreenCorner.TOP_LEFT, textTint = TextTint.entries[1]))
+            Triple("16_пара_подписи_сверху", pair, base.copy(captionCorner = ScreenCorner.TOP_LEFT, textTint = TextTint.entries[1])),
+            Triple("17_стена_фото", one(wide), photoWall),
+            Triple("18_стена_фото_две_рамы", pair, photoWall.copy(pairFrame = PairFrame.SEPARATE)),
+            Triple("19_стена_фото_пара_без_рамы", pair, photoWall.copy(pairFrame = PairFrame.NONE, fitMode = FitMode.FIT_BLACK)),
+            Triple("20_пауза_и_увеличение", one(wide), photoWall),
+            Triple("21_много_лет_назад_крупно", Slide(p1.copy(takenAt = ago), p1.uri, p2.copy(takenAt = ago), p2.uri), base.copy(captionScale = 2f))
         )
         val current = mutableStateOf(SlideshowState())
         val dir = File(app.getExternalFilesDir(null), "shots").apply { mkdirs() }
@@ -63,7 +78,7 @@ class LookTest {
             for ((name, slide, s) in cases) {
                 ins.runOnMainSync {
                     current.value = SlideshowState(current = slide, settings = s, weather = weather, running = true,
-                        paused = name.startsWith("12"))
+                        paused = name.startsWith("12") || name.startsWith("20"), zoom = if (name.startsWith("20")) 2f else 1f)
                 }
                 SystemClock.sleep(2500)
                 val shot = ins.uiAutomation.takeScreenshot()

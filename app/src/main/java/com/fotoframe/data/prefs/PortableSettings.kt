@@ -14,7 +14,7 @@ internal object PortableSettings {
             "photo_order", "transition", "fit_mode", "show_mode",
             "music_mode", "frame_photos", "frame_art", "weather_corner",
             "text_tint", "clock_corner", "caption_corner", "frame_width", "mat_width",
-            "wall_margin", "wall_color", "pair_frame",
+            "wall_margin", "wall_color", "pair_frame", "show_weekday", "show_weekend",
         ).forEach { put(it, "string") }
         listOf(
             "face_focus", "fit_face_zoom", "zoom_without_face", "skip_similar",
@@ -24,7 +24,7 @@ internal object PortableSettings {
             "show_clock", "show_date", "show_photo_date", "show_location",
             "show_file_name", "pair_portraits", "portrait_fit_whole", "keep_screen_on",
             "skip_junk_folders", "skip_png", "music_in_screensaver", "music_night",
-            "burn_in_shift", "screen_sleep", "sleep_clock", "mat_photos",
+            "burn_in_shift", "screen_sleep", "weekend_apart", "sleep_clock", "mat_photos",
             "mat_art", "skip_poor", "weather_condition", "weather_one_line",
             "show_forecast",
         ).forEach { put(it, "bool") }

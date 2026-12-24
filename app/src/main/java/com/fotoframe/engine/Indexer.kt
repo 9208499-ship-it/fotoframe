@@ -241,8 +241,7 @@ class IndexWorker(
         val current = settings.settings.first()
 
         // 1.3: ночью по расписанию экрана рамка спит — NAS и Диск не трогаем, обход будет утром
-        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-        if (current.sleepingAt(hour)) return androidx.work.ListenableWorker.Result.success()
+        if (current.sleepingAt()) return androidx.work.ListenableWorker.Result.success()
 
         // 1.4: период — из настроек («каждый час / 6 часов / раз в сутки / вручную»); задача сама
         // просыпается раз в час и решает, пора ли. Чуть раньше срока — не беда: часовой запуск

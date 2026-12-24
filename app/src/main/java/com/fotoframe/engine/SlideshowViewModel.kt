@@ -135,6 +135,8 @@ data class MenuItem(
     val rotateId: Long? = null,
     val favoriteId: Long? = null,
     val details: Boolean = false,
+    /** 2.2: взять этот снимок фоном за рамой. */
+    val wallId: Long? = null,
     val rotateBy: Int = 0
 )
 
@@ -327,8 +329,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
      * настроек, запуске, возврате в приложение и раз в минуту из цикла
      * показа — ради ночного режима.
      */
-    private fun SlideshowSettings.nightNow() =
-        sleepingAt(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
+    private fun SlideshowSettings.nightNow() = sleepingAt()
 
     private fun applyMusic(s: SlideshowSettings = _state.value.settings) {
         val allowed = settingsReady.isCompleted &&
@@ -383,7 +384,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 val s = _state.value
                 // 1.3: расписание экрана — ночью не листаем и ничего не качаем (кадры не берутся из очереди,
                 // значит она и не пополняется); утром — сразу новый кадр
-                val sleepNow = s.settings.sleepingAt(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
+                val sleepNow = s.settings.sleepingAt()
                 if (sleepNow != s.sleeping) {
                     _state.value = _state.value.copy(sleeping = sleepNow, menu = null)
                     if (sleepNow) {
@@ -626,8 +627,11 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
             val action = if (photo.id in s.settings.favorites) "Убрать из избранного" else "В избранное"
             MenuItem(action + side, favoriteId = photo.id)
         }
+        // 2.2: фото своей стены — фоном за рамой. У пары не предлагаем: вертикальный снимок на стену экрана не годится.
+        val wall = if (second != null || slide.photo.isVideo || slide.photo.sourceId in com.fotoframe.source.MUSEUM_SOURCES)
+            emptyList() else listOf(MenuItem("Сделать стеной за рамой", wallId = slide.photo.id))
         val items = favorites + MenuItem("Сведения о кадре", details = true) +
-            MenuItem("Настройки", openSettings = true) + rotate + hide + remove + MenuItem("Отмена")
+            MenuItem("Настройки", openSettings = true) + rotate + wall + hide + remove + MenuItem("Отмена")
         _state.value = s.copy(menu = ActionMenu(items, selected = 0))
     }
 
@@ -697,6 +701,7 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 viewModelScope.launch { application.settingsStore.toggleFavorite(item.favoriteId) }
             }
             item.rotateId != null -> rotate(item.rotateId, item.rotateBy)
+            item.wallId != null -> makeWall(item.wallId)
             item.photoId != null -> hide(listOfNotNull(item.photoId, item.alsoPhotoId))
             item.deleteId != null && !m.confirm -> {
                 // Первый выбор — только спросить.
@@ -830,10 +835,65 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
+     * 2.2: снимок с экрана становится стеной за рамой. Копия размером с экран лежит в папке приложения, поэтому
+     * стена не зависит от хранилища. Сам снимок уходит из показа: вернуть его можно там же, где остальные скрытые.
+     */
+    private fun makeWall(photoId: Long) {
+        val slide = _state.value.current?.takeIf { it.photo.id == photoId } ?: return closeMenu()
+        closeMenu()
+        viewModelScope.launch {
+            val file = tryOrNull { saveWall(slide.photo, slide.displayUrl) }
+            if (file == null) {
+                _state.value = _state.value.copy(message = "Не удалось сохранить фото стены")
+            } else {
+                application.settingsStore.setWallPhoto(file.name)
+                withContext(Dispatchers.IO) {
+                    file.parentFile?.listFiles { f -> f.name.startsWith(WALL_PREFIX) && f.name != file.name }?.forEach { it.delete() }
+                }
+                val s = _state.value.settings
+                val framed = s.matPhotos || s.matArt || s.framePhotos != com.fotoframe.data.prefs.FrameStyle.NONE ||
+                    s.frameArt != com.fotoframe.data.prefs.FrameStyle.NONE
+                hide(listOf(photoId)).join()
+                _state.value = _state.value.copy(
+                    message = if (framed) "Стена готова. Вернуть цвет можно в разделе «Оформление»"
+                    else "Стена сохранена. Чтобы её увидеть, включите раму в разделе «Оформление»"
+                )
+            }
+            clearMessageLater()
+        }
+    }
+
+    private suspend fun saveWall(photo: Photo, url: String): java.io.File? {
+        val screen = application.resources.displayMetrics
+        val long = maxOf(screen.widthPixels, screen.heightPixels).coerceAtMost(WALL_MAX_PX)
+        val short = minOf(screen.widthPixels, screen.heightPixels).coerceAtMost(WALL_MAX_PX)
+        // Больше экрана не нужно. Узкую панораму вписываем: заполнив экран по высоте, она заняла бы всю память.
+        val panorama = photo.width > 0 && photo.height > 0 &&
+            maxOf(photo.width, photo.height) > 2.5f * minOf(photo.width, photo.height)
+        val portrait = (screen.heightPixels > screen.widthPixels) != (photo.rotation % 180 != 0)
+        val req = ImageRequest.Builder(application).data(url)
+            .size(if (portrait) short else long, if (portrait) long else short)
+            .scale(if (panorama) coil.size.Scale.FIT else coil.size.Scale.FILL)
+            .allowHardware(false).build()
+        val r = application.imageLoader.execute(req) as? coil.request.SuccessResult ?: return null
+        val loaded = (r.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap ?: return null
+        return withContext(Dispatchers.IO) {
+            val turned = if (photo.rotation == 0) loaded else android.graphics.Bitmap.createBitmap(
+                loaded, 0, 0, loaded.width, loaded.height,
+                android.graphics.Matrix().apply { postRotate(photo.rotation.toFloat()) }, true)
+            val file = java.io.File(application.filesDir, "$WALL_PREFIX${System.currentTimeMillis()}.jpg")
+            val saved = tryOrNull {
+                file.outputStream().use { turned.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+            } == true
+            if (saved) file else { file.delete(); null }
+        }
+    }
+
+    /**
      * Скрыть снимки из показа: один или оба у пары. Файлы не трогаются. Кадры, в которых
      * они были, уходят из истории, а если такой на экране — сразу следующий.
      */
-    fun hide(photoIds: List<Long>) {
+    fun hide(photoIds: List<Long>): Job =
         viewModelScope.launch {
             photoIds.forEach { dao.setHidden(it, true) }
 
@@ -852,7 +912,6 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = s.copy(menu = null)
             }
         }
-    }
 
     /**
      * Серия почти одинаковых кадров: та же папка, полторы минуты по времени
@@ -2199,6 +2258,10 @@ class SlideshowViewModel(app: Application) : AndroidViewModel(app) {
         private const val DAY_MS = 24L * 60 * 60 * 1000
 
         /** Ступени увеличения. Первая — обычный показ. */
+        /** 2.2: файлы с фото стены в папке приложения; длинная сторона не больше [WALL_MAX_PX]. */
+        private const val WALL_PREFIX = "wall_"
+        private const val WALL_MAX_PX = 2560
+
         private val ZOOM_STEPS = listOf(1f, 1.5f, 2f, 3f, 4f)
 
         /** После стольких нечитаемых кадров подряд — сообщение и обычная пауза. */

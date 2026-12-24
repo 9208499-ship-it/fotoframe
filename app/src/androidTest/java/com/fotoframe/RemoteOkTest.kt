@@ -107,7 +107,7 @@ class RemoteOkTest {
         runBlocking { app.settingsStore.setMatPhotos(true) }
         click("Оформление")
         val dir = java.io.File(app.getExternalFilesDir(null), "shots").apply { mkdirs() }
-        val want = mutableSetOf("Ширина паспарту", "Отступ от краёв экрана", "Цвет стены вокруг рамы",
+        val want = mutableSetOf("Ширина паспарту", "Отступ от краёв экрана", "Стена вокруг рамы",
             "Два вертикальных снимка рядом", "Размер часов", "Размер сведений о снимке", "Где часы и дата", "Где сведения о снимке")
         for (i in 0..14) {
             SystemClock.sleep(500)
@@ -134,6 +134,51 @@ class RemoteOkTest {
         waitFor("оба скрыты") { runBlocking { ids.all { dao.photoById(it)!!.hidden } } }
         assertNotNull(vm.state.value.current)
         runBlocking { ids.forEach { dao.deleteById(it) } }
+    }
+
+    /** 2.2: пункт меню делает снимок стеной: копия на месте, снимок скрыт, цвет переключился. */
+    @Test fun makeWallFromMenu() {
+        val id = vm.state.value.current!!.photo.id
+        hold(KeyEvent.KEYCODE_DPAD_CENTER, 25)
+        SystemClock.sleep(900)
+        val at = vm.state.value.menu!!.items.indexOfFirst { it.wallId == id }
+        repeat(at) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        waitFor("стена") { vm.state.value.settings.wallColor == com.fotoframe.data.prefs.WallColor.PHOTO }
+        val file = java.io.File(app.filesDir, vm.state.value.settings.wallPhoto)
+        val b = android.graphics.BitmapFactory.decodeFile(file.path)
+        assertEquals(16f / 9, b.width.toFloat() / b.height, 0.02f)
+        val dao = app.database.photoDao()
+        waitFor("снимок скрыт") { runBlocking { dao.photoById(id)!!.hidden } }
+        waitFor("следующий кадр") { vm.state.value.current.let { it != null && it.photo.id != id } }
+        runBlocking { dao.setHidden(id, false); app.settingsStore.setWallColor(com.fotoframe.data.prefs.WallColor.DARK) }
+    }
+
+    /** 2.2: расписание — строки на месте, время переживает запись и чтение. */
+    @Test fun scheduleSettings() {
+        val spans = listOf(com.fotoframe.data.prefs.ShowSpan(0, 0), com.fotoframe.data.prefs.ShowSpan(19 * 60, 23 * 60 + 45))
+        runBlocking {
+            app.settingsStore.setShowWeekday(spans); app.settingsStore.setWeekendApart(true); app.settingsStore.setScreenSleep(true)
+        }
+        waitFor("расписание") { vm.state.value.settings.let { it.weekendApart && it.showWeekday == spans && it.showWeekend == spans } }
+        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        SystemClock.sleep(1500)
+        click("Экран и погода")
+        val dir = java.io.File(app.getExternalFilesDir(null), "shots").apply { mkdirs() }
+        val want = mutableSetOf("Выходные отдельно", "Будни, 2-й показ: конец — 23:45", "Выходные, 1-й показ: начало — 00:00",
+            "Выходные: второй показ за день", "Пока рамка спит — тусклые часы")
+        for (i in 0..9) {
+            SystemClock.sleep(500)
+            want.removeAll { text -> find(text) != null }
+            ins.uiAutomation.takeScreenshot().let { b ->
+                java.io.File(dir, "расписание_%02d.jpg".format(i)).outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, it) }
+            }
+            if (want.isEmpty()) break
+            nodes().filter { it.isScrollable }.maxByOrNull { n -> android.graphics.Rect().also { n.getBoundsInScreen(it) }.height() }
+                ?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        }
+        runBlocking { app.settingsStore.setScreenSleep(false); app.settingsStore.setWeekendApart(false) }
+        assertEquals("нет строк в расписании", emptySet<String>(), want)
     }
 
     private fun nodes(): List<android.view.accessibility.AccessibilityNodeInfo> {

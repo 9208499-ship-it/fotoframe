@@ -29,8 +29,8 @@ android {
         // времени в погоде переведён с java.time на SimpleDateFormat.
         minSdk = 23
         targetSdk = 34
-        versionCode = 29
-        versionName = "2.1"
+        versionCode = 30
+        versionName = "2.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

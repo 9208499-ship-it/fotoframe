@@ -113,12 +113,13 @@ fun SlideImage(
     backdropSaturation: Float = 0.55f,
     /** 1.3: рама и паспарту — кадр «на стене» (FramedPhoto); без рамы и паспарту — как раньше. */
     look: FrameLook = FrameLook(),
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** 2.2: рисовать стену за рамой вместе с кадром; false — она уже есть под кадрами. */
+    ownWall: Boolean = true
 ) {
     // 1.3: кадр в раме (пока его не увеличили вручную — тогда как обычно, во весь экран)
-    val framed = look.on && (!slide.isPair || look.pair != com.fotoframe.data.prefs.PairFrame.NONE)
-    if (framed && zoom <= 1.001f) {
-        FramedPhoto(slide, look, onLoadError, onLoadSuccess, modifier)
+    if (look.frames(slide, zoom)) {
+        FramedPhoto(slide, look, onLoadError, onLoadSuccess, modifier, ownWall)
         return
     }
     // Плавно: скачок масштаба на большом экране режет глаз.

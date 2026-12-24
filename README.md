@@ -324,7 +324,6 @@ adb shell settings put secure screensaver_components com.fotoframe/.FrameDreamSe
   длительности, в `MediaSource` — тип элемента.
 - **Другие облака.** Реализовать `MediaSource` и дописать строку в
   `SourceRegistry.all`. Остальное подхватится само.
-- **Расписание.** Включение и выключение по времени через AlarmManager.
 
 
 ## Метаданные снимков

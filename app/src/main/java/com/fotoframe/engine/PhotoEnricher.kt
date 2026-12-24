@@ -89,9 +89,7 @@ class PhotoEnricher(
     suspend fun enrichAll(onStage: suspend () -> Unit = {}) {
         suspend fun night(): Boolean {
             val app = context.applicationContext as App
-            return app.settingsStore.settings.first().sleepingAt(
-                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-            )
+            return app.settingsStore.settings.first().sleepingAt()
         }
         if (!gate.tryLock()) {
             Log.i(TAG, "Дообработка уже идёт — пропускаем повторный запуск")

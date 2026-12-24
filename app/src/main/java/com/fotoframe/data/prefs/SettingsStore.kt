@@ -1,6 +1,7 @@
 package com.fotoframe.data.prefs
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -88,7 +89,9 @@ enum class WallColor(val lit: Long, val dark: Long) {
     BEIGE(0xFFD8CBB4, 0xFFA39478),
     GREEN(0xFF46604F, 0xFF22332A),
     BLUE(0xFF3F5670, 0xFF1C2938),
-    LIGHT(0xFFF3F1EC, 0xFFCBC7BE)
+    LIGHT(0xFFF3F1EC, 0xFFCBC7BE),
+    /** 2.2: своё фото стены — [SlideshowSettings.wallPhoto]; цвета видны, пока оно не загрузилось. */
+    PHOTO(0xFF3B3631, 0xFF1A1714)
 }
 
 /** 2.1: рама у двух вертикальных снимков рядом: без рамы (как раньше), одна на двоих или у каждого своя. */
@@ -402,10 +405,14 @@ data class SlideshowSettings(
     /** Сколько дней до и после сегодняшней даты считается «этим днём». */
     val memoriesWindowDays: Int = 3,
 
-    /** 1.3: расписание экрана: с [sleepFrom] до [sleepTo] часов показ спит — чёрный экран или тусклые часы. */
+    /**
+     * 1.3: расписание экрана: вне промежутков показа рамка спит — чёрный экран или тусклые часы.
+     * 2.2: [showWeekend] действует в субботу и воскресенье, если включено [weekendApart]; иначе дни одинаковые.
+     */
     val screenSleep: Boolean = false,
-    val sleepFrom: Int = 23,
-    val sleepTo: Int = 7,
+    val showWeekday: List<ShowSpan> = listOf(ShowSpan(7 * 60, 23 * 60)),
+    val showWeekend: List<ShowSpan> = listOf(ShowSpan(7 * 60, 23 * 60)),
+    val weekendApart: Boolean = false,
     /** Ночью — тусклые часы (true) или совсем чёрный экран (false). */
     val sleepClock: Boolean = true,
 
@@ -419,6 +426,8 @@ data class SlideshowSettings(
     val matWidth: FrameWidth = FrameWidth.MEDIUM,
     val wallMargin: WallMargin = WallMargin.NORMAL,
     val wallColor: WallColor = WallColor.DARK,
+    /** 2.2: имя файла с фото стены в папке приложения; пусто — фото не выбирали. На другое устройство не переносится. */
+    val wallPhoto: String = "",
     val pairFrame: PairFrame = PairFrame.COMMON,
 
     /** 1.3: не показывать смазанные, слишком тёмные и пересвеченные снимки. */
@@ -565,6 +574,7 @@ class SettingsStore(private val context: Context) {
         val matWidth = stringPreferencesKey("mat_width")
         val wallMargin = stringPreferencesKey("wall_margin")
         val wallColor = stringPreferencesKey("wall_color")
+        val wallPhoto = stringPreferencesKey("wall_photo")
         val pairFrame = stringPreferencesKey("pair_frame")
         val musicInScreensaver = booleanPreferencesKey("music_in_screensaver")
         val musicNight = booleanPreferencesKey("music_night")
@@ -577,8 +587,12 @@ class SettingsStore(private val context: Context) {
         val memoriesShare = intPreferencesKey("memories_share")
         val memoriesWindowDays = intPreferencesKey("memories_window_days")
         val screenSleep = booleanPreferencesKey("screen_sleep")
+        /** До 2.2: рамка спит с … до …, целые часы. Читаются, пока не заданы промежутки показа. */
         val sleepFrom = intPreferencesKey("sleep_from")
         val sleepTo = intPreferencesKey("sleep_to")
+        val showWeekday = stringPreferencesKey("show_weekday")
+        val showWeekend = stringPreferencesKey("show_weekend")
+        val weekendApart = booleanPreferencesKey("weekend_apart")
         val sleepClock = booleanPreferencesKey("sleep_clock")
         val framePhotos = stringPreferencesKey("frame_photos")
         val matPhotos = booleanPreferencesKey("mat_photos")
@@ -689,7 +703,10 @@ class SettingsStore(private val context: Context) {
             frameWidth = enumOr(p[Keys.frameWidth], defaults.frameWidth),
             matWidth = enumOr(p[Keys.matWidth], defaults.matWidth),
             wallMargin = enumOr(p[Keys.wallMargin], defaults.wallMargin),
-            wallColor = enumOr(p[Keys.wallColor], defaults.wallColor),
+            // «Своё фото» могло прийти с настройками другой рамки, а самого фото здесь нет
+            wallColor = enumOr(p[Keys.wallColor], defaults.wallColor)
+                .takeIf { it != WallColor.PHOTO || !p[Keys.wallPhoto].isNullOrBlank() } ?: defaults.wallColor,
+            wallPhoto = p[Keys.wallPhoto] ?: defaults.wallPhoto,
             pairFrame = enumOr(p[Keys.pairFrame], defaults.pairFrame),
             musicInScreensaver = p[Keys.musicInScreensaver] ?: defaults.musicInScreensaver,
             musicNight = p[Keys.musicNight] ?: defaults.musicNight,
@@ -702,8 +719,9 @@ class SettingsStore(private val context: Context) {
             memoriesShare = p[Keys.memoriesShare] ?: defaults.memoriesShare,
             memoriesWindowDays = p[Keys.memoriesWindowDays] ?: defaults.memoriesWindowDays,
             screenSleep = p[Keys.screenSleep] ?: defaults.screenSleep,
-            sleepFrom = p[Keys.sleepFrom] ?: defaults.sleepFrom,
-            sleepTo = p[Keys.sleepTo] ?: defaults.sleepTo,
+            showWeekday = weekdaySpans(p),
+            showWeekend = parseSpans(p[Keys.showWeekend]) ?: weekdaySpans(p),
+            weekendApart = p[Keys.weekendApart] ?: defaults.weekendApart,
             sleepClock = p[Keys.sleepClock] ?: defaults.sleepClock,
             framePhotos = p[Keys.framePhotos]?.let { runCatching { FrameStyle.valueOf(it) }.getOrNull() } ?: defaults.framePhotos,
             matPhotos = p[Keys.matPhotos] ?: defaults.matPhotos,
@@ -822,6 +840,10 @@ class SettingsStore(private val context: Context) {
     suspend fun setCaptionCorner(v: ScreenCorner) = edit { it[Keys.captionCorner] = v.name }
     suspend fun setFrameWidth(v: FrameWidth) = edit { it[Keys.frameWidth] = v.name }
     suspend fun setMatWidth(v: FrameWidth) = edit { it[Keys.matWidth] = v.name }
+    suspend fun setWallPhoto(file: String) = edit {
+        it[Keys.wallPhoto] = file
+        it[Keys.wallColor] = WallColor.PHOTO.name
+    }
     suspend fun setWallMargin(v: WallMargin) = edit { it[Keys.wallMargin] = v.name }
     suspend fun setWallColor(v: WallColor) = edit { it[Keys.wallColor] = v.name }
     suspend fun setPairFrame(v: PairFrame) = edit { it[Keys.pairFrame] = v.name }
@@ -837,8 +859,17 @@ class SettingsStore(private val context: Context) {
     suspend fun setMemoriesShare(v: Int) = edit { it[Keys.memoriesShare] = v.coerceIn(0, 50) }
     suspend fun setMemoriesWindowDays(v: Int) = edit { it[Keys.memoriesWindowDays] = v.coerceIn(0, 14) }
     suspend fun setScreenSleep(v: Boolean) = edit { it[Keys.screenSleep] = v }
-    suspend fun setSleepFrom(h: Int) = edit { it[Keys.sleepFrom] = h.mod(24) }
-    suspend fun setSleepTo(h: Int) = edit { it[Keys.sleepTo] = h.mod(24) }
+    suspend fun setShowWeekday(v: List<ShowSpan>) = edit { it[Keys.showWeekday] = v.encodeSpans() }
+    suspend fun setShowWeekend(v: List<ShowSpan>) = edit { it[Keys.showWeekend] = v.encodeSpans() }
+    suspend fun setWeekendApart(v: Boolean) = edit {
+        // выходные начинают с того же расписания, что и будни, и дальше живут сами
+        if (v && parseSpans(it[Keys.showWeekend]) == null) it[Keys.showWeekend] = weekdaySpans(it).encodeSpans()
+        it[Keys.weekendApart] = v
+    }
+
+    /** 2.2: промежутки показа; из прежней версии — обратная сторона часов сна. */
+    private fun weekdaySpans(p: Preferences): List<ShowSpan> = parseSpans(p[Keys.showWeekday])
+        ?: listOf(ShowSpan((p[Keys.sleepTo] ?: 7).mod(24) * 60, (p[Keys.sleepFrom] ?: 23).mod(24) * 60))
     suspend fun setSleepClock(v: Boolean) = edit { it[Keys.sleepClock] = v }
     suspend fun setFramePhotos(v: FrameStyle) = edit { it[Keys.framePhotos] = v.name }
     suspend fun setMatPhotos(v: Boolean) = edit { it[Keys.matPhotos] = v }
@@ -940,6 +971,9 @@ class SettingsStore(private val context: Context) {
             // ничего бы не менял там, где размеры уже заданы по отдельности.
             val sizes = listOf(Keys.textScale, Keys.weatherScale, Keys.clockScale, Keys.dateScale, Keys.captionScale, Keys.weatherSize)
             if (sizes.any { it.name in names }) sizes.forEach { prefs.remove(it) }
+            // 2.2: расписание — тоже целиком: в файле прежней версии только часы сна
+            val times = listOf(Keys.showWeekday, Keys.showWeekend, Keys.weekendApart)
+            if ((times + Keys.sleepFrom + Keys.sleepTo).any { it.name in names }) times.forEach { prefs.remove(it) }
             for (el in arr) {
                 val o = el as? kotlinx.serialization.json.JsonObject ?: continue
                 fun s(k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.content
@@ -1016,12 +1050,6 @@ fun SlideshowSettings.enabledMuseums(): Set<String> = buildSet {
     if (artHermitage) add("hermitage")
     if (artMet) add("met")
     if (artCleveland) add("cleveland")
-}
-
-/** 1.3: спит ли сейчас экран по расписанию [SlideshowSettings.screenSleep]. */
-fun SlideshowSettings.sleepingAt(hour: Int): Boolean {
-    if (!screenSleep || sleepFrom == sleepTo) return false
-    return if (sleepFrom < sleepTo) hour in sleepFrom until sleepTo else hour >= sleepFrom || hour < sleepTo
 }
 
 /** 1.5: Диск на Nextcloud настроен — есть адрес, имя и пароль приложения. */

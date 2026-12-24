@@ -686,7 +686,8 @@ fun SettingsScreen(
                                         com.fotoframe.data.prefs.WallMargin.SMALL -> "Небольшой"
                                         com.fotoframe.data.prefs.WallMargin.NORMAL -> "Обычный"
                                     } }) { v -> onEdit { setWallMargin(v) } }
-                                ChoiceRow("Цвет стены вокруг рамы", com.fotoframe.data.prefs.WallColor.entries.toList(),
+                                ChoiceRow("Стена вокруг рамы", com.fotoframe.data.prefs.WallColor.entries
+                                    .filter { it != com.fotoframe.data.prefs.WallColor.PHOTO || settings.wallPhoto.isNotBlank() },
                                     settings.wallColor, { when (it) {
                                         com.fotoframe.data.prefs.WallColor.DARK -> "Тёмная"
                                         com.fotoframe.data.prefs.WallColor.BLACK -> "Чёрная"
@@ -695,7 +696,14 @@ fun SettingsScreen(
                                         com.fotoframe.data.prefs.WallColor.GREEN -> "Зелёная"
                                         com.fotoframe.data.prefs.WallColor.BLUE -> "Синяя"
                                         com.fotoframe.data.prefs.WallColor.LIGHT -> "Светлая"
+                                        com.fotoframe.data.prefs.WallColor.PHOTO -> "Своё фото"
                                     } }) { v -> onEdit { setWallColor(v) } }
+                                Text(
+                                    if (settings.wallColor == com.fotoframe.data.prefs.WallColor.PHOTO)
+                                        "Фото стены не двигается. На экранах OLED и AMOLED неподвижная картинка со временем может оставить след."
+                                    else "Своё фото стены: откройте его в показе, удерживайте OK (или палец) и выберите «Сделать стеной за рамой».",
+                                    color = Color(0xFFB8C5D7), fontSize = 16.sp
+                                )
                                 ChoiceRow("Два вертикальных снимка рядом", com.fotoframe.data.prefs.PairFrame.entries.toList(),
                                     settings.pairFrame, { when (it) {
                                         com.fotoframe.data.prefs.PairFrame.NONE -> "Без рамы"
@@ -893,22 +901,23 @@ fun SettingsScreen(
                 Tab.SCREEN -> {
                     item(key = "night") {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            SectionTitle("Ночь")
+                            SectionTitle("Расписание")
                             SwitchRow(
                                 "Расписание экрана",
-                                if (settings.screenSleep) "С %02d:00 до %02d:00 рамка спит: показ стоит, NAS и Диск не трогаются".format(
-                                    settings.sleepFrom, settings.sleepTo)
+                                if (settings.screenSleep) (if (settings.weekendApart) "Показ в будни: ${settings.showWeekday.label()}, " +
+                                    "в выходные: ${settings.showWeekend.label()}" else "Показ: ${settings.showWeekday.label()}") +
+                                    ". В остальное время рамка спит, NAS и Диск не трогаются"
                                 else "Ночью — тёмный экран, показ и загрузки стоят, утром продолжается сам",
                                 settings.screenSleep
                             ) { v -> onEdit { setScreenSleep(v) } }
                             if (settings.screenSleep) {
-                                StepperRow(title = "Засыпает", value = "%02d:00".format(settings.sleepFrom),
-                                    onPrev = { onEdit { setSleepFrom(settings.sleepFrom - 1) } },
-                                    onNext = { onEdit { setSleepFrom(settings.sleepFrom + 1) } })
-                                StepperRow(title = "Просыпается", value = "%02d:00".format(settings.sleepTo),
-                                    onPrev = { onEdit { setSleepTo(settings.sleepTo - 1) } },
-                                    onNext = { onEdit { setSleepTo(settings.sleepTo + 1) } })
-                                SwitchRow("Ночью тусклые часы", "Выключено — совсем чёрный экран", settings.sleepClock) { v -> onEdit { setSleepClock(v) } }
+                                SwitchRow("Выходные отдельно", "Для субботы и воскресенья — своё время показа",
+                                    settings.weekendApart) { v -> onEdit { setWeekendApart(v) } }
+                                ShowTimes(if (settings.weekendApart) "Будни" else "Каждый день", settings.showWeekday) { v ->
+                                    onEdit { setShowWeekday(v) } }
+                                if (settings.weekendApart) ShowTimes("Выходные", settings.showWeekend) { v ->
+                                    onEdit { setShowWeekend(v) } }
+                                SwitchRow("Пока рамка спит — тусклые часы", "Выключено — совсем чёрный экран", settings.sleepClock) { v -> onEdit { setSleepClock(v) } }
                             }
                         }
                     }
@@ -1830,6 +1839,35 @@ private fun StepperRow(
                 Text(value, color = Color.White, fontSize = 20.sp, modifier = Modifier.weight(1f),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 FrameButton(onClick = onNext) { Text("+", fontSize = 24.sp) }
+            }
+        }
+    }
+}
+
+/** 2.2: время показа для одних дней: один или два промежутка, шаг — четверть часа. */
+@Composable
+private fun ShowTimes(days: String, spans: List<com.fotoframe.data.prefs.ShowSpan>, onChange: (List<com.fotoframe.data.prefs.ShowSpan>) -> Unit) {
+    fun put(i: Int, span: com.fotoframe.data.prefs.ShowSpan) = onChange(spans.mapIndexed { n, old -> if (n == i) span else old })
+    spans.forEachIndexed { i, span ->
+        val which = if (spans.size > 1) "$days, ${i + 1}-й показ" else days
+        TimeRow("$which: начало", span.from) { put(i, span.copy(from = it)) }
+        TimeRow("$which: конец", span.to) { put(i, span.copy(to = it)) }
+    }
+    SwitchRow("$days: второй показ за день", "Например, утром 08:00–09:00 и вечером 19:00–23:45", spans.size > 1) { on ->
+        onChange(if (on) spans + com.fotoframe.data.prefs.ShowSpan(19 * 60, 23 * 60) else spans.take(1))
+    }
+}
+
+/** Время с пульта: час и четверть часа отдельными кнопками, иначе до нужного времени десятки нажатий. */
+@Composable
+private fun TimeRow(title: String, minutes: Int, onSet: (Int) -> Unit) {
+    RowCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("$title — ${com.fotoframe.data.prefs.ShowSpan.clock(minutes)}", color = Color.White, fontSize = 20.sp)
+            FlowButtons {
+                for ((label, step) in listOf("− час" to -60, "− 15 мин" to -15, "+ 15 мин" to 15, "+ час" to 60)) {
+                    FrameButton(onClick = { onSet((minutes + step).mod(com.fotoframe.data.prefs.ShowSpan.DAY)) }) { Text(label) }
+                }
             }
         }
     }

@@ -52,6 +52,7 @@ import com.fotoframe.data.db.Photo
 import com.fotoframe.data.prefs.ScreenCorner
 import com.fotoframe.data.prefs.SlideshowSettings
 import com.fotoframe.data.prefs.weatherAt
+import com.fotoframe.data.prefs.Transition
 import com.fotoframe.engine.ActionMenu
 import com.fotoframe.engine.SlideshowState
 import kotlinx.coroutines.delay
@@ -203,6 +204,10 @@ fun SlideshowScreen(
             Transitions.concrete(state.settings.transition)
         }
 
+        // 2.2: своё фото стены лежит под кадрами и не двигается: меняются только рамы, как на настоящей стене.
+        val wallPhoto = state.settings.wallColor == com.fotoframe.data.prefs.WallColor.PHOTO
+        if (wallPhoto) Wall(state.settings.wallColor, state.settings.wallPhoto)
+
         AnimatedContent(
             targetState = slide,
             transitionSpec = {
@@ -219,7 +224,12 @@ fun SlideshowScreen(
             val effect = transitionEffect(resolvedTransition, state.settings.transitionMillis)
             val flash = flashAlpha(resolvedTransition, state.settings.transitionMillis)
 
-            Box(effect) {
+            val look = frameLook(state.settings, art = isArt(target.photo))
+            val zoom = if (isCurrent) state.zoom else 1f
+            // Кадр во весь экран стену закрывает: у снимка «целиком» поля остаются чёрными.
+            val cover = if (wallPhoto && !look.frames(target, zoom)) Modifier.background(Color.Black) else Modifier
+
+            Box(effect.then(cover)) {
             if (target.photo.isVideo) {
                 // Уходящий ролик в анимации перехода стоит на паузе и без
                 // звука — иначе на полсекунды звучали бы два ролика сразу.
@@ -243,12 +253,14 @@ fun SlideshowScreen(
                 backdropSaturation = state.settings.backdropSaturation,
                 zoomPace = state.settings.zoomPace,
                 zoomWithoutFace = state.settings.zoomWithoutFace,
-                zoom = if (isCurrent) state.zoom else 1f,
+                zoom = zoom,
                 panX = if (isCurrent) state.panX else 0f,
                 panY = if (isCurrent) state.panY else 0f,
                 onLoadError = { onLoadError(target.photo.id) },
                 onLoadSuccess = { onLoadSuccess(target.photo.id) },
-                look = frameLook(state.settings, art = target.photo.sourceId in com.fotoframe.source.MUSEUM_SOURCES)
+                look = look,
+                // Круг и шторка открывают новый кадр поверх старого — ему нужна своя стена, чтобы закрыть прежнюю раму.
+                ownWall = !wallPhoto || resolvedTransition == Transition.CIRCLE || resolvedTransition == Transition.WIPE
             )
             if (flash > 0.01f) {
                 Box(Modifier.matchParentSize().background(Color.White.copy(alpha = flash)))
@@ -265,12 +277,13 @@ fun SlideshowScreen(
         // Верхние углы могут быть заняты надписями — тогда значки и сообщения встают посередине.
         val busy = busyCorners(state)
         val badgeAt = if (ScreenCorner.TOP_RIGHT in busy) Alignment.TopCenter else Alignment.TopEnd
+        // 2.2: у увеличенного кадра одна подсказка. Значок паузы стоял в том же углу поверх неё, и OK сейчас
+        // возвращает обычный размер, а не продолжает показ.
         if (state.zoomed) ZoomBadge(state.zoom, Modifier.align(badgeAt))
-
         // Пауза без значка выглядит как зависшая рамка — так и было:
         // случайное нажатие OK останавливало показ, и понять это было
         // невозможно.
-        if (state.paused || state.inHistory) {
+        else if (state.paused || state.inHistory) {
             PauseBadge(state.inHistory, Modifier.align(badgeAt))
         }
 
@@ -298,7 +311,7 @@ fun SlideshowScreen(
 private fun frameLook(s: SlideshowSettings, art: Boolean) = FrameLook(
     frame = if (art) s.frameArt else s.framePhotos,
     mat = if (art) s.matArt else s.matPhotos,
-    frameWidth = s.frameWidth, matWidth = s.matWidth, margin = s.wallMargin, wall = s.wallColor, pair = s.pairFrame
+    frameWidth = s.frameWidth, matWidth = s.matWidth, margin = s.wallMargin, wall = s.wallColor, wallPhoto = s.wallPhoto, pair = s.pairFrame
 )
 
 private fun isArt(photo: Photo) = photo.sourceId in com.fotoframe.source.MUSEUM_SOURCES

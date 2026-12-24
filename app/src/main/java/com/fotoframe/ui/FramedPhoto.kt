@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.fotoframe.data.prefs.FrameStyle
@@ -39,9 +40,32 @@ data class FrameLook(
     val matWidth: FrameWidth = FrameWidth.MEDIUM,
     val margin: WallMargin = WallMargin.NORMAL,
     val wall: WallColor = WallColor.DARK,
+    /** 2.2: файл с фото стены, если [wall] — своё фото. */
+    val wallPhoto: String = "",
     val pair: PairFrame = PairFrame.COMMON
 ) {
     val on: Boolean get() = frame != FrameStyle.NONE || mat
+
+    /** Будет ли этот кадр в раме: увеличенный вручную и пара «без рамы» показываются во весь экран. */
+    fun frames(slide: Slide, zoom: Float): Boolean =
+        on && !slide.photo.isVideo && (!slide.isPair || pair != PairFrame.NONE) && zoom <= 1.001f
+}
+
+/** Стена за рамой: цвет с мягкой виньеткой, как свет от лампы над картиной, или 2.2: своё фото. */
+@Composable
+fun Wall(wall: WallColor, photo: String, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize().background(Color(wall.dark))) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawRect(Brush.radialGradient(listOf(Color(wall.lit), Color(wall.dark)),
+                center = Offset(size.width / 2, size.height * 0.42f), radius = size.maxDimension * 0.75f))
+        }
+        if (wall == WallColor.PHOTO && photo.isNotBlank()) AsyncImage(
+            model = java.io.File(LocalContext.current.filesDir, photo),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
 }
 
 internal data class Box4(val x: Float, val y: Float, val w: Float, val h: Float)
@@ -89,6 +113,7 @@ internal fun framedLayout(
  *
  * Ширина рамы и паспарту — доля короткой стороны экрана, одинаковая для всех кадров, как у настоящих рам одной
  * коллекции. 2.1: пара снимков — в общей раме или в двух рядом; ручной поворот снимка; размеры, отступ и цвет стены.
+ * 2.2: [ownWall] false — стена уже нарисована под кадрами и при смене кадра стоит на месте.
  */
 @Composable
 fun FramedPhoto(
@@ -96,16 +121,13 @@ fun FramedPhoto(
     look: FrameLook,
     onLoadError: () -> Unit,
     onLoadSuccess: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    ownWall: Boolean = true
 ) {
     val shots = if (slide.isPair) listOf(slide.photo to slide.displayUrl, slide.second!! to slide.secondUrl!!)
     else listOf(slide.photo to slide.displayUrl)
-    BoxWithConstraints(modifier.fillMaxSize().background(Color(look.wall.dark))) {
-        // стена: мягкая виньетка, как свет на стене от лампы над картиной
-        Canvas(Modifier.fillMaxSize()) {
-            drawRect(Brush.radialGradient(listOf(Color(look.wall.lit), Color(look.wall.dark)),
-                center = Offset(size.width / 2, size.height * 0.42f), radius = size.maxDimension * 0.75f))
-        }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        if (ownWall) Wall(look.wall, look.wallPhoto)
         // Пропорции из индекса; у файла с хранилища их может не быть — тогда их сообщит загрузчик, а до того 3:2.
         val real = remember(shots.map { it.first.id }) { mutableStateMapOf<Int, Float>() }
         val aspects = shots.mapIndexed { i, (photo, _) ->
